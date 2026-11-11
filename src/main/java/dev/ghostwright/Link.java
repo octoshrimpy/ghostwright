@@ -65,6 +65,7 @@ import net.minecraft.network.chat.Component;
 final class Link {
     private static final Pattern MSG = Pattern.compile("gw2[.-]([A-Za-z0-9_-]{40,})"); // "." from <= 0.5.1
     private static final SecureRandom RNG = new SecureRandom();
+    private static final java.util.LinkedHashSet<String> recent = new java.util.LinkedHashSet<>(); // payloads already handled
     private static final long INVITE_MS = 60_000;
     private static final int KEY = 32, SEALED = 12 + 28 + 16; // iv + (token, ip4, port, ip6, port) + GCM tag
     private static final byte[] X25519_X509 = HexFormat.of().parseHex("302a300506032b656e032100");
@@ -108,6 +109,9 @@ final class Link {
         String s = text.getString();
         Matcher m = MSG.matcher(s);
         if (!m.find()) return false;
+        // Social spy and similar plugins deliver a second copy; a repeated invite would void the first [Accept].
+        if (!recent.add(m.group(1))) return true;
+        if (recent.size() > 64) recent.removeFirst();
         byte[] msg;
         try {
             msg = Base64.getUrlDecoder().decode(m.group(1));
