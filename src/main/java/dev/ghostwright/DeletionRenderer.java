@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.MeshData;
+import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.commands.RenderPass;
@@ -18,13 +19,26 @@ import java.util.function.Supplier;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.model.object.chest.ChestModel;
+import net.minecraft.client.renderer.Sheets;
 import net.minecraft.client.renderer.StagedVertexBuffer;
+import net.minecraft.client.renderer.block.BlockQuadOutput;
+import net.minecraft.client.renderer.block.ModelBlockRenderer;
+import net.minecraft.client.renderer.blockentity.ChestRenderer;
+import net.minecraft.client.renderer.blockentity.state.ChestRenderState.ChestMaterialType;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.rendertype.PreparedRenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.block.AbstractChestBlock;
+import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.CopperChestBlock;
+import net.minecraft.world.level.block.EnderChestBlock;
+import net.minecraft.world.level.block.TrappedChestBlock;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import org.joml.Matrix4f;
@@ -32,8 +46,8 @@ import org.joml.Matrix4fStack;
 
 /**
  * Red outlines over real blocks that a ghost edit deleted, and (when shown outside ghost mode) translucent
- * boxes tinted by block map color where a ghost edit placed a block.
- * One persistent GPU buffer per section, rebaked only when that section is marked dirty
+ * real block models (chests via their entity model) where a ghost edit placed a block; model-less states get a
+ * map-color box. Three persistent GPU buffers per section (0 outlines+boxes, 1 block models, 2 chests), rebaked only when that section is marked dirty
  * (deletion change, block update, chunk load). The frame path only culls, sorts and draws.
  */
 public final class DeletionRenderer {
@@ -41,7 +55,8 @@ public final class DeletionRenderer {
     private static int color;
     private static float t;                      // half line thickness
     private static final float PAD = 0.004f;    // keep lines off the block faces
-    private static final int PLACED_ALPHA = 0x80 << 24;
+    private static final int PLACED_ALPHA = 0x90 << 24;
+    private static final int FULL_BRIGHT = 0xF000F0; // ponytail: ghosts ignore world light; sampling level light per quad is the upgrade
     private static final int BAKE_SECTIONS_PER_FRAME = 8;
     private static final int ANCHOR_GRID = 1024;  // vertices are baked relative to this grid to keep float precision
     private static final Supplier<String> LABEL = () -> "ghostwright deletions";
@@ -51,10 +66,11 @@ public final class DeletionRenderer {
         final AABB box;
         final double cx, cy, cz;
         boolean dirty = true;
-        GpuBuffer buffer;
-        int indexCount, boxes;
-        StagedVertexBuffer.ExecuteInfo info;
-        GpuBuffer infoIndex;
+        final GpuBuffer[] buf = new GpuBuffer[3];
+        final int[] indexCount = new int[3];
+        final StagedVertexBuffer.ExecuteInfo[] info = new StagedVertexBuffer.ExecuteInfo[3];
+        final GpuBuffer[] infoIndex = new GpuBuffer[3];
+        int boxes;
 
         Mesh(long section) {
             this.section = section;
@@ -66,10 +82,13 @@ public final class DeletionRenderer {
         }
 
         void free() {
-            if (buffer != null) buffer.close();
-            buffer = null;
-            info = null;
-            indexCount = boxes = 0;
+            for (int i = 0; i < 3; i++) {
+                if (buf[i] != null) buf[i].close();
+                buf[i] = null;
+                info[i] = null;
+                indexCount[i] = 0;
+            }
+            boxes = 0;
         }
     }
 
@@ -79,7 +98,18 @@ public final class DeletionRenderer {
     private static long[] order = new long[64];
     private static final Matrix4f modelView = new Matrix4f();
     private static final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-    private static ByteBufferBuilder bytes;
+    private static final ByteBufferBuilder[] bytes = new ByteBufferBuilder[3];
+    private static ModelBlockRenderer blockRenderer;
+    private static final ChestModel[] chestModels = new ChestModel[3];
+    private static final PoseStack pose = new PoseStack();
+    private static BufferBuilder blockBuilder;
+    private static int blockQuads;
+    private static final BlockQuadOutput BLOCK_OUT = (x, y, z, quad, qi) -> {
+        for (int i = 0; i < 4; i++) qi.setColor(i, qi.getColor(i) & 0xFFFFFF | PLACED_ALPHA);
+        qi.setLightCoords(FULL_BRIGHT);
+        blockBuilder.putBlockBakedQuad(x, y, z, quad, qi);
+        blockQuads++;
+    };
     private static int anchorX, anchorY, anchorZ;
 
     static void markDirty(long section) {
@@ -170,7 +200,7 @@ public final class DeletionRenderer {
         int n = 0;
         for (int i = 0; i < list.size(); i++) {
             Mesh m = list.get(i);
-            if (m.buffer == null) continue;
+            if (m.buf[0] == null && m.buf[1] == null && m.buf[2] == null) continue;
             double dx = m.cx - px, dy = m.cy - py, dz = m.cz - pz;
             double d = dx * dx + dy * dy + dz * dz;
             if (d > maxDistSq || !frustum.isVisible(m.box)) continue;
@@ -181,7 +211,7 @@ public final class DeletionRenderer {
 
         RenderSystem.AutoStorageIndexBuffer seq = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
         int maxIndex = 0;
-        for (int k = 0; k < n; k++) maxIndex = Math.max(maxIndex, list.get((int) (order[k] & 0xFFFFFF)).indexCount);
+        for (int k = 0; k < n; k++) for (int l : list.get((int) (order[k] & 0xFFFFFF)).indexCount) maxIndex = Math.max(maxIndex, l);
         GpuBuffer index = seq.getBuffer(maxIndex);
 
         modelView.set(cam.viewRotationMatrix).translate((float) (anchorX - px), (float) (anchorY - py), (float) (anchorZ - pz));
@@ -189,19 +219,24 @@ public final class DeletionRenderer {
         stack.pushMatrix();
         try {
             stack.set(modelView);
-            PreparedRenderType prepared = RenderTypes.debugFilledBox().prepare();
+            // Sections are drawn farthest-first so alpha blending composes back to front (order inside a section is unsorted).
+            PreparedRenderType[] prepared = {RenderTypes.debugFilledBox().prepare(), RenderTypes.translucentMovingBlock().prepare(),
+                    RenderTypes.entityTranslucent(Sheets.ENDER_CHEST_LOCATION.atlasLocation()).prepare()};
             var target = Minecraft.getInstance().gameRenderer.mainRenderTarget();
             try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
                     LABEL, target.getColorTextureView(), Optional.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
-                int drawn = 0;
-                for (int k = 0; k < n && drawn < cfg.maxBoxes; k++) {
+                int drawn = 0, cnt = 0;
+                while (cnt < n && drawn < cfg.maxBoxes) drawn += list.get((int) (order[cnt++] & 0xFFFFFF)).boxes;
+                for (int k = cnt - 1; k >= 0; k--) {
                     Mesh m = list.get((int) (order[k] & 0xFFFFFF));
-                    if (m.info == null || m.infoIndex != index) {
-                        m.info = new StagedVertexBuffer.ExecuteInfo(m.buffer, index, seq.type(), 0, 0, m.indexCount, PrimitiveTopology.QUADS);
-                        m.infoIndex = index;
+                    for (int l = 0; l < 3; l++) {
+                        if (m.buf[l] == null) continue;
+                        if (m.info[l] == null || m.infoIndex[l] != index) {
+                            m.info[l] = new StagedVertexBuffer.ExecuteInfo(m.buf[l], index, seq.type(), 0, 0, m.indexCount[l], PrimitiveTopology.QUADS);
+                            m.infoIndex[l] = index;
+                        }
+                        prepared[l].drawFromBuffer(m.info[l], pass);
                     }
-                    prepared.drawFromBuffer(m.info, pass);
-                    drawn += m.boxes;
                 }
             }
         } finally {
@@ -244,8 +279,13 @@ public final class DeletionRenderer {
         if (cells == null) return false;
         // Unloaded chunk: draw nothing for now; the chunk-load hook marks it dirty again.
         if (!level.hasChunk(SectionPos.x(m.section), SectionPos.z(m.section))) return true;
-        if (bytes == null) bytes = new ByteBufferBuilder(1 << 16);
-        BufferBuilder bb = new BufferBuilder(bytes, PrimitiveTopology.QUADS, RenderTypes.debugFilledBox().format());
+        BufferBuilder[] bbs = new BufferBuilder[3];
+        for (int i = 0; i < 3; i++) if (bytes[i] == null) bytes[i] = new ByteBufferBuilder(1 << 16);
+        BufferBuilder bb = bbs[0] = new BufferBuilder(bytes[0], PrimitiveTopology.QUADS, RenderTypes.debugFilledBox().format());
+        blockBuilder = bbs[1] = new BufferBuilder(bytes[1], PrimitiveTopology.QUADS, RenderTypes.translucentMovingBlock().format());
+        BufferBuilder chestBuilder = bbs[2] = new BufferBuilder(bytes[2], PrimitiveTopology.QUADS,
+                RenderTypes.entityTranslucent(Sheets.ENDER_CHEST_LOCATION.atlasLocation()).format());
+        var models = Minecraft.getInstance().getModelManager().getBlockStateModelSet();
         int boxes = 0;
         int outlineColor = Config.INSTANCE.outlineColor;
         boolean outlines = outlines(), placements = placements();
@@ -259,20 +299,49 @@ public final class DeletionRenderer {
             if (GhostLayer.realState(level, cursor, packed) == ghost) continue; // real world already matches
             float x = cursor.getX() - anchorX, y = cursor.getY() - anchorY, z = cursor.getZ() - anchorZ;
             if (deletion) { color = outlineColor; emitBox(bb, x - PAD, y - PAD, z - PAD, x + 1 + PAD, y + 1 + PAD, z + 1 + PAD); }
+            else if (ghost.getBlock() instanceof AbstractChestBlock<?>) bakeChest(chestBuilder, ghost, x, y, z);
             else {
-                // ponytail: flat map-color boxes, not real block models; upgrade by baking the block model into a translucent buffer
-                color = PLACED_ALPHA | ghost.getMapColor(level, cursor).col;
-                emitFilled(bb, x - PAD, y - PAD, z - PAD, x + 1 + PAD, y + 1 + PAD, z + 1 + PAD);
+                blockQuads = 0;
+                if (blockRenderer == null) blockRenderer = new ModelBlockRenderer(false, true, Minecraft.getInstance().getBlockColors());
+                // Exact BlockState model; face culling checks the real world only, so touching ghosts both draw their shared faces.
+                blockRenderer.tesselateBlock(BLOCK_OUT, x, y, z, level, cursor, ghost, models.get(ghost), ghost.getSeed(cursor));
+                if (blockQuads == 0) {
+                    // ponytail: states with no block model (beds, banners, shulkers, skulls, fluids) get flat map-color boxes;
+                    // upgrade is driving their block-entity renderers (like bakeChest does for chests) into a translucent buffer
+                    color = PLACED_ALPHA | ghost.getMapColor(level, cursor).col;
+                    emitFilled(bb, x - PAD, y - PAD, z - PAD, x + 1 + PAD, y + 1 + PAD, z + 1 + PAD);
+                }
             }
             boxes++;
         }
-        try (MeshData mesh = bb.build()) {
-            if (mesh == null) return true;
-            m.indexCount = mesh.drawState().indexCount();
-            m.buffer = RenderSystem.getDevice().createBuffer(LABEL, GpuBuffer.USAGE_VERTEX, mesh.vertexBuffer());
-            m.boxes = boxes;
+        m.boxes = boxes;
+        for (int i = 0; i < 3; i++) {
+            try (MeshData mesh = bbs[i].build()) {
+                if (mesh == null) continue;
+                m.indexCount[i] = mesh.drawState().indexCount();
+                m.buf[i] = RenderSystem.getDevice().createBuffer(LABEL, GpuBuffer.USAGE_VERTEX, mesh.vertexBuffer());
+            }
         }
         return true;
+    }
+
+    /** Chests have an empty block model and are drawn by their entity renderer, so bake the same ChestModel closed, translucent. */
+    private static void bakeChest(BufferBuilder cb, BlockState s, float x, float y, float z) {
+        ChestType type = s.hasProperty(ChestBlock.TYPE) ? s.getValue(ChestBlock.TYPE) : ChestType.SINGLE;
+        Minecraft mc = Minecraft.getInstance();
+        ChestModel model = chestModels[type.ordinal()];
+        if (model == null) model = chestModels[type.ordinal()] = new ChestModel(mc.getEntityModels().bakeLayer(ChestRenderer.LAYERS.select(type)));
+        model.setupAnim(0f);
+        var b = s.getBlock();
+        // ponytail: christmas texture ignored; ChestRenderer.xmasTextures() is the hook
+        ChestMaterialType mat = b instanceof CopperChestBlock c ? ChestMaterialType.valueOf("COPPER_" + c.getState().name())
+                : b instanceof EnderChestBlock ? ChestMaterialType.ENDER_CHEST
+                : b instanceof TrappedChestBlock ? ChestMaterialType.TRAPPED : ChestMaterialType.REGULAR;
+        pose.pushPose();
+        pose.translate(x, y, z);
+        pose.mulPose(ChestRenderer.modelTransformation(s.getValue(ChestBlock.FACING)));
+        model.renderToBuffer(pose, mc.getAtlasManager().get(Sheets.chooseSprite(mat, type)).wrap(cb), FULL_BRIGHT, OverlayTexture.NO_OVERLAY, PLACED_ALPHA | 0xFFFFFF);
+        pose.popPose();
     }
 
     private static void emitFilled(VertexConsumer c, float x0, float y0, float z0, float x1, float y1, float z1) {
