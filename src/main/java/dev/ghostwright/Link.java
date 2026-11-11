@@ -58,7 +58,7 @@ import net.minecraft.network.chat.Component;
  * All maps are main-thread only.
  */
 final class Link {
-    private static final Pattern MSG = Pattern.compile("gw2\\.([A-Za-z0-9_-]{40,})");
+    private static final Pattern MSG = Pattern.compile("gw2[.-]([A-Za-z0-9_-]{40,})"); // "." from <= 0.5.1
     private static final SecureRandom RNG = new SecureRandom();
     private static final long INVITE_MS = 60_000;
     private static final int KEY = 32, SEALED = 12 + 10 + 16; // iv + (token, ip, port) + GCM tag
@@ -232,7 +232,8 @@ final class Link {
     }
 
     private static void whisper(String peer, byte[] body) {
-        String payload = "gw2." + Base64.getUrlEncoder().withoutPadding().encodeToString(body);
+        // No dot: server link filters take "gw2.xyz" for a domain and replace it with [LINK].
+        String payload = "gw2-" + Base64.getUrlEncoder().withoutPadding().encodeToString(body);
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) mc.player.connection.sendCommand(Config.INSTANCE.whisperCommand.formatted(peer, payload));
     }
