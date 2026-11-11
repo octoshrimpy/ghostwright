@@ -411,32 +411,56 @@ final class Link {
             byte[] tx = new byte[12];
             RNG.nextBytes(tx);
             req.put(tx);
-            s.setSoTimeout(2000);
             // ponytail: hardcoded public STUN; make it config if Google ever drops it
             s.send(new DatagramPacket(req.array(), 20, new InetSocketAddress(host, stunPort)));
-            byte[] buf = new byte[256];
-            DatagramPacket p = new DatagramPacket(buf, buf.length);
-            s.receive(p);
-            ByteBuffer r = ByteBuffer.wrap(buf, 20, p.getLength() - 20);
-            while (r.remaining() >= 4) {
-                int t = r.getShort() & 0xFFFF, len = r.getShort() & 0xFFFF, at = r.position();
-                if ((t == 0x0020 || t == 0x0001) && len >= 8 && r.get(at + 1) == 1) {
-                    int port = r.getShort(at + 2) & 0xFFFF;
-                    byte[] ip = new byte[4];
-                    for (int i = 0; i < 4; i++) ip[i] = r.get(at + 4 + i);
-                    if (t == 0x0020) {
-                        port ^= 0x2112;
-                        ip[0] ^= 0x21; ip[1] ^= 0x12; ip[2] ^= (byte) 0xA4; ip[3] ^= 0x42;
-                    }
-                    return new InetSocketAddress(InetAddress.getByAddress(ip), port);
-                }
-                r.position(at + ((len + 3) & ~3));
+            byte[] buf = new byte[1500];
+            long deadline = System.nanoTime() + 2_000_000_000L;
+            // A fixed port can still be getting a just-closed peer's packets: skip anything that isn't our reply.
+            while (true) {
+                int left = (int) ((deadline - System.nanoTime()) / 1_000_000);
+                if (left <= 0) throw new java.net.SocketTimeoutException("no reply from " + host);
+                s.setSoTimeout(left);
+                DatagramPacket p = new DatagramPacket(buf, buf.length);
+                s.receive(p);
+                if (!stunReply(buf, p.getLength(), tx)) continue;
+                InetSocketAddress a = stunAddress(buf, p.getLength());
+                if (a != null) return a;
+                break;
             }
-        } catch (IOException | RuntimeException e) { // RuntimeException: short or garbled reply
+        } catch (IOException | RuntimeException e) { // RuntimeException: garbled reply
             say(Component.literal("STUN failed: " + e.getMessage()));
             return null;
         }
         say(Component.literal("STUN gave no IPv4 address."));
+        return null;
+    }
+
+    /** A binding success response carrying our transaction id. */
+    static boolean stunReply(byte[] b, int n, byte[] tx) {
+        if (n < 20 || b[0] != 0x01 || b[1] != 0x01) return false;
+        ByteBuffer r = ByteBuffer.wrap(b);
+        if (r.getInt(4) != 0x2112A442) return false;
+        return Arrays.equals(b, 8, 20, tx, 0, 12);
+    }
+
+    /** The (XOR-)MAPPED-ADDRESS IPv4 in a STUN reply, or null. */
+    static InetSocketAddress stunAddress(byte[] b, int n) throws IOException {
+        ByteBuffer r = ByteBuffer.wrap(b, 0, n).position(20);
+        while (r.remaining() >= 4) {
+            int t = r.getShort() & 0xFFFF, len = r.getShort() & 0xFFFF, at = r.position();
+            if (len > r.remaining()) return null;
+            if ((t == 0x0020 || t == 0x0001) && len >= 8 && r.get(at + 1) == 1) {
+                int port = r.getShort(at + 2) & 0xFFFF;
+                byte[] ip = new byte[4];
+                for (int i = 0; i < 4; i++) ip[i] = r.get(at + 4 + i);
+                if (t == 0x0020) {
+                    port ^= 0x2112;
+                    ip[0] ^= 0x21; ip[1] ^= 0x12; ip[2] ^= (byte) 0xA4; ip[3] ^= 0x42;
+                }
+                return new InetSocketAddress(InetAddress.getByAddress(ip), port);
+            }
+            r.position(Math.min(n, at + ((len + 3) & ~3)));
+        }
         return null;
     }
 

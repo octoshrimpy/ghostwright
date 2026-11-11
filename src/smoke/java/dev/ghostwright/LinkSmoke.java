@@ -46,6 +46,16 @@ public final class LinkSmoke {
         check(!Session.sane(Double.NaN, 64, 0, 0, 0, 0, 0, 0, 0, 10) && !Session.sane(0, 64, 0, Float.NaN, 0, 0, 0, 0, 0, 10)
             && !Session.sane(4e7, 64, 0, 0, 0, 0, 0, 0, 0, 10) && !Session.sane(0, 64, 0, 0, 0, 0, 99, 0, 0, 10)
             && !Session.sane(0, 64, 0, 0, 0, 0, 0, 10, 0, 10) && !Session.sane(0, 64, 0, 0, 0, 0, 0, 0, -1, 10), "peer state rejected");
+        byte[] tx = new byte[12]; tx[0] = 7;
+        java.nio.ByteBuffer st = java.nio.ByteBuffer.allocate(32).putShort((short) 0x0101).putShort((short) 12).putInt(0x2112A442).put(tx)
+            .putShort((short) 0x0020).putShort((short) 8).put((byte) 0).put((byte) 1).putShort((short) (24455 ^ 0x2112))
+            .put((byte) (1 ^ 0x21)).put((byte) (2 ^ 0x12)).put((byte) (3 ^ 0xA4)).put((byte) (4 ^ 0x42));
+        byte[] reply = st.array();
+        check(Link.stunReply(reply, 32, tx), "stun reply ok");
+        check(new java.net.InetSocketAddress("1.2.3.4", 24455).equals(Link.stunAddress(reply, 32)), "stun xor address");
+        byte[] stray = java.nio.ByteBuffer.allocate(59).putInt(Session.MAGIC).putInt(1).put((byte) 'S').array();
+        check(!Link.stunReply(stray, 59, tx) && !Link.stunReply(reply, 32, new byte[12]), "stray packet skipped");
+        check(Link.stunAddress(java.util.Arrays.copyOf(reply, 26), 26) == null, "truncated attribute");
         System.out.println("LinkSmoke OK");
     }
 
