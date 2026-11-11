@@ -33,6 +33,10 @@ public final class LinkSmoke {
         check("Alice".equals(Link.sender("[Alice -> me] ", online)), "plugin format");
         check(Link.sender("<Malice> ", online) == null, "name inside a longer word");
         check(Link.sender("[Server] ", online) == null, "no sender");
+        check("Alice".equals(Link.resolve(null, "alice", online)), "nickname: carried name used");
+        check(Link.resolve(null, "Nobody", online) == null, "carried name must be online");
+        check(Link.resolve("Mallory", "Alice", online) == null, "carried name contradicts chat");
+        check("Mallory".equals(Link.resolve("Mallory", "", online)), "old format");
         System.out.println("LinkSmoke OK");
     }
 

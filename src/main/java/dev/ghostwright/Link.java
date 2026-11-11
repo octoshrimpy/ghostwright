@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.nio.charset.StandardCharsets;
 import javax.crypto.Cipher;
 import javax.crypto.KeyAgreement;
 import javax.crypto.SecretKey;
@@ -106,11 +107,18 @@ final class Link {
             return false;
         }
         int want = msg[0] == 'I' ? 1 + KEY : msg[0] == 'A' ? 1 + KEY + SEALED : msg[0] == 'C' ? 1 + SEALED : -1;
-        if (msg.length != want) return false;
+        if (want < 0 || msg.length < want || msg.length > want + 16) return false;
 
         Minecraft mc = Minecraft.getInstance();
-        String from = verified != null ? verified : sender(s.substring(0, m.start()), others(mc));
-        if (from == null || from.equals(mc.getUser().getName())) return true;
+        List<String> online = others(mc);
+        String claim = new String(msg, want, msg.length - want, StandardCharsets.US_ASCII);
+        String from = resolve(verified != null ? verified : sender(s.substring(0, m.start()), online), claim, online);
+        msg = Arrays.copyOf(msg, want);
+        if (from == null) {
+            say(Component.literal("Got a co-op message but couldn't tell who sent it."));
+            return true;
+        }
+        if (from.equals(mc.getUser().getName())) return true;
         long now = System.currentTimeMillis();
         outgoing.values().removeIf(o -> o.expires < now);
         offers.values().removeIf(o -> o.expires < now);
@@ -137,6 +145,17 @@ final class Link {
     }
 
     /**
+     * The sender: the name the server shows, else the account name the message carries (nicknames hide the real name
+     * from chat). A carried name that differs from a shown account is dropped. Only invites can be spoofed this way,
+     * and the reply to a spoofed invite goes to the named player, sealed to a key they don't hold.
+     */
+    static String resolve(String seen, String claim, List<String> online) {
+        if (seen != null) return claim.isEmpty() || seen.equalsIgnoreCase(claim) ? seen : null;
+        for (String n : online) if (n.equalsIgnoreCase(claim)) return n;
+        return null;
+    }
+
+    /**
      * Sender of a plugin-formatted whisper: the first online name before the payload. The server's prefix comes before
      * anything a player can type. A wrong guess can't leak: replies go only to this name, sealed to the invite's key.
      */
@@ -154,7 +173,7 @@ final class Link {
     private static void onInvite(String from, byte[] pub, long now) {
         Out mine = outgoing.get(lower(from));
         if (mine != null && Arrays.equals(raw(mine.keys), pub)) return; // server echoing our own whisper back
-        if (offers.values().stream().anyMatch(o -> o.peer.equals(from))) return; // one live invite per sender
+        offers.values().removeIf(o -> o.peer.equals(from)); // newest invite per sender wins
         // Random per invite, so [Accept] can't be retargeted by a newer invite or a crafted click event.
         String id = HexFormat.of().toHexDigits(RNG.nextLong());
         offers.put(id, new Offer(from, pub, now + INVITE_MS));
@@ -233,8 +252,10 @@ final class Link {
 
     private static void whisper(String peer, byte[] body) {
         // No dot: server link filters take "gw2.xyz" for a domain and replace it with [LINK].
-        String payload = "gw2-" + Base64.getUrlEncoder().withoutPadding().encodeToString(body);
+        // Our account name rides along: chat may show a nickname instead.
         Minecraft mc = Minecraft.getInstance();
+        body = concat(body, mc.getUser().getName().getBytes(StandardCharsets.US_ASCII));
+        String payload = "gw2-" + Base64.getUrlEncoder().withoutPadding().encodeToString(body);
         if (mc.player != null) mc.player.connection.sendCommand(Config.INSTANCE.whisperCommand.formatted(peer, payload));
     }
 
