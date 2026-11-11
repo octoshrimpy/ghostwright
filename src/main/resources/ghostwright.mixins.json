@@ -1,0 +1,20 @@
+{
+  "required": true,
+  "package": "dev.ghostwright.mixin",
+  "plugin": "dev.ghostwright.MixinPlugin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "AxiomClientMixin",
+    "BlockCollisionsMixin",
+    "ChatUtilsMixin",
+    "ClientLevelMixin",
+    "ClientPacketListenerMixin",
+    "ConnectionMixin",
+    "DispatcherMixin",
+    "KeyboardHandlerMixin",
+    "MultiPlayerGameModeMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

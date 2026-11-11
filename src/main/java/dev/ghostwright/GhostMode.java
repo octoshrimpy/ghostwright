@@ -1,0 +1,268 @@
+package dev.ghostwright;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Set;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.common.*;
+import net.minecraft.network.protocol.configuration.ServerboundAcceptCodeOfConductPacket;
+import net.minecraft.network.protocol.configuration.ServerboundFinishConfigurationPacket;
+import net.minecraft.network.protocol.configuration.ServerboundSelectKnownPacks;
+import net.minecraft.network.protocol.cookie.ServerboundCookieResponsePacket;
+import net.minecraft.network.protocol.game.*;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.entity.player.Abilities;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+
+/** Client-local fake creative. Everything it changes is local and restored on exit. */
+public final class GhostMode {
+    private static volatile boolean active;
+
+    // Serverbound packets that may pass while active; everything else is dropped.
+    private static final Set<Class<?>> ALLOWED = Set.of(
+        ServerboundKeepAlivePacket.class, ServerboundPongPacket.class, ServerboundClientInformationPacket.class,
+        ServerboundResourcePackPacket.class, ServerboundCookieResponsePacket.class,
+        ServerboundFinishConfigurationPacket.class, ServerboundSelectKnownPacks.class,
+        ServerboundAcceptCodeOfConductPacket.class,
+        ServerboundChatPacket.class, ServerboundChatCommandPacket.class, ServerboundChatCommandSignedPacket.class,
+        ServerboundChatAckPacket.class, ServerboundChatSessionUpdatePacket.class, ServerboundCommandSuggestionPacket.class,
+        ServerboundChunkBatchReceivedPacket.class, ServerboundConfigurationAcknowledgedPacket.class,
+        ServerboundClientTickEndPacket.class, ServerboundPlayerLoadedPacket.class, ServerboundClientCommandPacket.class);
+
+    private static GameType savedMode, savedPrevMode;
+    private static boolean sInvulnerable, sFlying, sMayfly, sInstabuild, sMayBuild;
+    private static float sFlySpeed, sWalkSpeed;
+    private static ItemStack[] savedInv;
+    private static int savedSlot;
+    private static ItemStack savedCarried = ItemStack.EMPTY;
+    private static ParkedBody body;
+    /** Real inventory packets held while active; replayed in order on exit so the server's latest state wins. */
+    // ponytail: unbounded; fine for slot/content traffic, coalesce per container if long sessions ever bloat it
+    private static final ArrayList<Packet<ClientGamePacketListener>> heldInventory = new ArrayList<>();
+    private static Vec3 savedPos;
+    private static float savedYRot, savedXRot;
+    private static ResourceKey<Level> savedDim;
+    /** Server packets held back while active (auto-exit off for them); replayed in order on exit, latest per type. */
+    private static final LinkedHashMap<Class<?>, Packet<ClientGamePacketListener>> deferred = new LinkedHashMap<>();
+
+    public static boolean active() {
+        return active;
+    }
+
+    /** Connection firewall. Only serverbound packets are filtered, so the integrated server is untouched. */
+    public static boolean allowed(Packet<?> packet) {
+        if (packet.type().flow() != PacketFlow.SERVERBOUND) return true;
+        if (ALLOWED.contains(packet.getClass())) return true;
+        if (packet instanceof ServerboundCustomPayloadPacket p) {
+            String ns = p.payload().type().id().getNamespace();
+            return Config.INSTANCE.strictPayloadFirewall ? ns.equals("minecraft") : !ns.equals("axiom");
+        }
+        return false;
+    }
+
+    static void toggle(Minecraft mc) {
+        if (active) exit(mc, "ghostwright.off");
+        else enter(mc);
+    }
+
+    private static void enter(Minecraft mc) {
+        LocalPlayer p = mc.player;
+        if (p == null || mc.gameMode == null || mc.level == null || !p.isAlive()) return;
+        if (!AxiomBridge.historyAvailable()) {
+            p.sendSystemMessage(Component.translatable("ghostwright.refused"));
+            return;
+        }
+        active = true; // firewall up before anything else changes
+        if (!AxiomBridge.stashHistory()) {
+            active = false;
+            p.sendSystemMessage(Component.translatable("ghostwright.refused"));
+            return;
+        }
+        Inventory inv = p.getInventory();
+        savedInv = new ItemStack[inv.getContainerSize()];
+        for (int i = 0; i < savedInv.length; i++) savedInv[i] = inv.getItem(i).copy();
+        savedSlot = inv.getSelectedSlot();
+        savedCarried = p.containerMenu.getCarried().copy();
+        capture(mc, p);
+        if (Config.INSTANCE.showParkedBody) body = ParkedBody.spawn(mc.level, p, p); // before the swap: real gear
+        GhostInventory.applyTo(mc, p);
+        applyCreative(mc, p);
+        AxiomBridge.grant();
+        GhostLayer.ensureLoaded(mc);
+        GhostLayer.sync(mc.level, true);
+        p.sendOverlayMessage(Component.translatable("ghostwright.on"));
+    }
+
+    /** The real (server-agreed) mode, abilities, position and dimension to come back to. */
+    private static void capture(Minecraft mc, LocalPlayer p) {
+        savedMode = mc.gameMode.getPlayerMode();
+        savedPrevMode = mc.gameMode.getPreviousPlayerMode();
+        Abilities a = p.getAbilities();
+        sInvulnerable = a.invulnerable; sFlying = a.flying; sMayfly = a.mayfly; sInstabuild = a.instabuild; sMayBuild = a.mayBuild;
+        sFlySpeed = a.getFlyingSpeed(); sWalkSpeed = a.getWalkingSpeed();
+        savedPos = p.position();
+        savedYRot = p.getYRot(); savedXRot = p.getXRot();
+        savedDim = mc.level.dimension();
+    }
+
+    private static void applyCreative(Minecraft mc, LocalPlayer p) {
+        mc.gameMode.setLocalMode(GameType.CREATIVE, savedMode);
+        Abilities a = p.getAbilities();
+        a.mayfly = true; a.instabuild = true; a.invulnerable = true; a.mayBuild = true;
+        a.setFlyingSpeed(0.05f * Config.INSTANCE.flySpeedMultiplier);
+    }
+
+    /** Leave ghost mode, restoring the real local state. */
+    static void exit(Minecraft mc, String messageKey, Object... args) {
+        if (!active) return;
+        AxiomBridge.closeEditor(); // still firewalled: its game-mode/slot packets die here
+        LocalPlayer p = mc.player;
+        if (p != null) {
+            GhostInventory.captureFrom(mc, p);
+            Inventory inv = p.getInventory();
+            for (int i = 0; i < inv.getContainerSize(); i++) inv.setItem(i, i < savedInv.length ? savedInv[i] : ItemStack.EMPTY);
+            inv.setSelectedSlot(savedSlot);
+            p.containerMenu.setCarried(savedCarried);
+        }
+        removeBody();
+        if (mc.level != null && mc.level.dimension() == savedDim) GhostLayer.sync(mc.level, false);
+        else GhostLayer.dropStash();
+        if (p != null && mc.gameMode != null) {
+            mc.gameMode.setLocalMode(savedMode, savedPrevMode);
+            Abilities a = p.getAbilities();
+            a.invulnerable = sInvulnerable; a.flying = sFlying; a.mayfly = sMayfly; a.instabuild = sInstabuild; a.mayBuild = sMayBuild;
+            a.setFlyingSpeed(sFlySpeed); a.setWalkingSpeed(sWalkSpeed);
+            if (Config.INSTANCE.restorePosition) {
+                p.snapTo(savedPos.x, savedPos.y, savedPos.z, savedYRot, savedXRot);
+                p.setDeltaMovement(Vec3.ZERO);
+                p.resetFallDistance();
+                p.setOldPosAndRot();
+            }
+            p.sendOverlayMessage(Component.translatable(messageKey, args));
+        }
+        AxiomBridge.restoreHistory();
+        AxiomBridge.revoke();
+        savedInv = null;
+        savedCarried = ItemStack.EMPTY;
+        active = false; // firewall down last
+        replayDeferred(mc);
+    }
+
+    private static void replayDeferred(Minecraft mc) {
+        var listener = mc.getConnection();
+        if (listener != null) {
+            for (Packet<ClientGamePacketListener> pkt : deferred.values()) pkt.handle(listener);
+            for (Packet<ClientGamePacketListener> pkt : heldInventory) pkt.handle(listener);
+        }
+        deferred.clear();
+        heldInventory.clear();
+    }
+
+    /** Inventory sync from the server while active: queue it for the real inventory (true = cancel). */
+    public static boolean holdInventory(Packet<ClientGamePacketListener> packet) {
+        if (!active) return false;
+        heldInventory.add(packet);
+        return true;
+    }
+
+    private static void removeBody() {
+        if (body != null) body.remove();
+        body = null;
+    }
+
+    /** Disconnect: nothing to restore on a dead connection, just drop state. */
+    static void drop() {
+        if (!active) return;
+        Minecraft mc = Minecraft.getInstance();
+        AxiomBridge.closeEditor();
+        if (mc.player != null) GhostInventory.captureFrom(mc, mc.player);
+        removeBody();
+        GhostLayer.dropStash();
+        AxiomBridge.restoreHistory();
+        AxiomBridge.revoke();
+        savedInv = null;
+        savedCarried = ItemStack.EMPTY;
+        deferred.clear();
+        heldInventory.clear();
+        active = false;
+    }
+
+    /**
+     * Server-driven event while active. Auto-exit on: leave ghost mode first so vanilla applies the packet on top of
+     * the restored state (returns false). Off and deferrable: hold the packet until exit (returns true = cancel).
+     */
+    public static boolean serverEvent(boolean autoExit, String why, Packet<ClientGamePacketListener> deferrable) {
+        if (autoExit) {
+            Ghostwright.LOG.info("Exiting ghost mode due to server event: {}", why);
+            exit(Minecraft.getInstance(), "ghostwright.aborted", why);
+            return false;
+        }
+        if (deferrable == null) return false;
+        deferred.remove(deferrable.getClass());
+        deferred.put(deferrable.getClass(), deferrable);
+        return true;
+    }
+
+    /** Apply authoritative ability packets only after comparing them with the saved real state. */
+    public static boolean serverAbilities(ClientboundPlayerAbilitiesPacket packet) {
+        if (!active) return false;
+        boolean changed = packet.isInvulnerable() != sInvulnerable
+            || packet.isFlying() != sFlying
+            || packet.canFly() != sMayfly
+            || packet.canInstabuild() != sInstabuild
+            || packet.getFlyingSpeed() != sFlySpeed
+            || packet.getWalkingSpeed() != sWalkSpeed;
+        return serverEvent(changed && Config.INSTANCE.exitOnGameModeChange,
+            "server changed abilities", packet);
+    }
+
+    /** Ignore duplicate mode notifications; a real mode change still follows the configured exit policy. */
+    public static boolean serverGameMode(ClientboundGameEventPacket packet) {
+        if (!active) return false;
+        GameType mode = GameType.byId((int) packet.getParam());
+        return serverEvent(mode != savedMode && Config.INSTANCE.exitOnGameModeChange,
+            "game mode changed", packet);
+    }
+
+    /** Respawn packet, before vanilla replaces the player: keep the ghost inventory it holds. */
+    public static void respawning() {
+        Minecraft mc = Minecraft.getInstance();
+        if (active && mc.player != null) GhostInventory.captureFrom(mc, mc.player);
+    }
+
+    /**
+     * Respawn kept in ghost mode (dimension auto-exit off): the new spawn is the new real state. The real inventory
+     * arrives as (held) content packets, so savedInv stays and the replay on exit brings it up to date.
+     */
+    public static void respawned() {
+        Minecraft mc = Minecraft.getInstance();
+        if (!active || mc.player == null || mc.gameMode == null || mc.level == null) return;
+        GhostLayer.dropStash();
+        capture(mc, mc.player);
+        ParkedBody old = body;
+        removeBody();
+        if (Config.INSTANCE.showParkedBody) body = ParkedBody.spawn(mc.level, mc.player, old != null ? old : mc.player);
+        GhostInventory.applyTo(mc, mc.player);
+        applyCreative(mc, mc.player);
+        GhostLayer.ensureLoaded(mc);
+        GhostLayer.sync(mc.level, true);
+    }
+
+    static void tick(Minecraft mc) {
+        if (!active) return;
+        if (body != null && (body.isRemoved() || body.level() != mc.level)) body = null;
+        if (mc.player == null || mc.level == null) drop();
+        else if (Config.INSTANCE.exitOnDeath && !mc.player.isAlive()) exit(mc, "ghostwright.aborted", "death");
+        else if (mc.level.dimension() != savedDim) exit(mc, "ghostwright.aborted", "dimension change");
+
+    }
+
+}

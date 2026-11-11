@@ -1,0 +1,89 @@
+package dev.ghostwright;
+
+import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import net.fabricmc.loader.impl.FabricLoaderImpl;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.server.Bootstrap;
+
+/** Standalone regression check for the radius discard snapshot query. */
+public final class GhostOperationsSmoke {
+    public static void main(String[] args) throws Exception {
+        Path directory = Files.createTempDirectory("ghostwright-operations-check-");
+        var setGameDir = FabricLoaderImpl.class.getDeclaredMethod("setGameDir", Path.class);
+        setGameDir.setAccessible(true);
+        setGameDir.invoke(FabricLoaderImpl.INSTANCE, directory);
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+
+        Field field = GhostLayer.class.getDeclaredField("bySection");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        var sections = (Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>>) field.get(null);
+        var original = new Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>>();
+        original.putAll(sections);
+        try {
+            sections.clear();
+            BlockPos placed = new BlockPos(1, 64, 0);
+            BlockPos deleted = new BlockPos(0, 64, 0);
+            BlockPos corner = new BlockPos(1, 64, 1);
+            BlockPos negative = new BlockPos(-16, 64, -16);
+            BlockPos edge64 = new BlockPos(64, 64, 0);
+            BlockPos far = new BlockPos(100, 64, 0);
+            put(sections, placed, Blocks.STONE.defaultBlockState());
+            put(sections, deleted, Blocks.AIR.defaultBlockState());
+            put(sections, corner, Blocks.DIRT.defaultBlockState());
+            put(sections, negative, Blocks.GOLD_BLOCK.defaultBlockState());
+            put(sections, edge64, Blocks.IRON_BLOCK.defaultBlockState());
+            put(sections, far, Blocks.DIAMOND_BLOCK.defaultBlockState());
+
+            Vec3 center = new Vec3(.5, 64.5, .5);
+            var radiusOne = GhostLayer.nearbyChanges(center, 1);
+            require(radiusOne.containsKey(placed.asLong()), "placed block missing");
+            require(radiusOne.containsKey(deleted.asLong()), "air deletion missing");
+            require(!radiusOne.containsKey(corner.asLong()), "cube corner incorrectly selected");
+            require(!radiusOne.containsKey(negative.asLong()), "negative distant block selected");
+            require(!radiusOne.containsKey(far.asLong()), "far section selected");
+            require(radiusOne.size() == 2, "radius-one result contains unexpected cells");
+
+            sections.get(SectionPos.blockToSection(placed.asLong())).put(placed.asLong(), Blocks.DIAMOND_BLOCK.defaultBlockState());
+            require(radiusOne.get(placed.asLong()).equals(Blocks.STONE.defaultBlockState()), "query was not a snapshot");
+
+            var negativeResult = GhostLayer.nearbyChanges(new Vec3(-15.5, 64.5, -15.5), 1);
+            require(negativeResult.containsKey(negative.asLong()), "negative section-edge block missing");
+            require(GhostLayer.nearbyChanges(center, 64).containsKey(edge64.asLong()), "inclusive radius-64 boundary missing");
+            require(!GhostLayer.nearbyChanges(center, 63).containsKey(edge64.asLong()), "radius-63 boundary incorrectly selected");
+            for (int invalid : new int[]{-1, 0, 65}) {
+                try {
+                    GhostLayer.nearbyChanges(center, invalid);
+                    throw new AssertionError("invalid radius accepted: " + invalid);
+                } catch (IllegalArgumentException expected) {
+                    // expected
+                }
+            }
+            System.out.println("PASS: radius selects placed/deleted cells with spherical inclusive bounds");
+        } finally {
+            sections.clear();
+            sections.putAll(original);
+            try (var files = Files.walk(directory)) {
+                for (Path path : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
+    }
+
+    private static void put(Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> sections, BlockPos pos, BlockState state) {
+        sections.computeIfAbsent(SectionPos.blockToSection(pos.asLong()), key -> new Long2ObjectOpenHashMap<>()).put(pos.asLong(), state);
+    }
+
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+}
