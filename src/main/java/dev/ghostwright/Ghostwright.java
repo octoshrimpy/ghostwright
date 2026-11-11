@@ -46,13 +46,11 @@ public final class Ghostwright implements ClientModInitializer {
             new KeyMapping("key.ghostwright.show_blocks", InputConstants.UNKNOWN.getValue(), category));
         operations = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ghostwright.operations", InputConstants.KEY_N, category));
 
+        Materials.init(KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ghostwright.materials", InputConstants.KEY_LALT, category)));
+
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             while (toggle.consumeClick()) GhostMode.toggle(mc);
             while (showBlocks.consumeClick()) {
-                if (!net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("buildprint")) {
-                    if (mc.player != null) mc.player.sendOverlayMessage(Component.translatable("ghostwright.show_blocks.no_buildprint"));
-                    continue;
-                }
                 Config.INSTANCE.showGhostBlocks = !Config.INSTANCE.showGhostBlocks;
                 Config.save(); // also re-syncs the level
                 if (mc.player != null) mc.player.sendOverlayMessage(Component.translatable(
@@ -61,6 +59,7 @@ public final class Ghostwright implements ClientModInitializer {
             while (operations.consumeClick()) openOperations();
             GhostMode.tick(mc);
             GhostLayer.tick(mc);
+            Materials.tick(mc);
             Session.sendState(mc);
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> {

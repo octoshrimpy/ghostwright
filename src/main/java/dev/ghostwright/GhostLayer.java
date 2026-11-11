@@ -2,9 +2,6 @@ package dev.ghostwright;
 
 import com.buildprint.api.BuildprintBlueprints;
 import net.fabricmc.loader.api.FabricLoader;
-import com.buildprint.schematic.LoadedSchematic;
-import com.buildprint.schematic.SchematicManager;
-import it.unimi.dsi.fastutil.ints.Int2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -34,9 +31,9 @@ import net.minecraft.world.level.block.state.BlockState;
  * The ghost layer, per world+dimension, grouped by section: every position a ghost edit changed, mapped to the
  * state used for local editing (air = deletion). While ghost mode is active, it is applied to the client level as
  * local blocks with the server's real block parked in a stash, so Axiom reads ghost blocks exactly like real ones.
- * Outside ghost mode, the layer is storage for the editing session and Buildprint's owner-filtered blueprint overlay
- * is the only visual representation, controlled by {@link Config#showGhostBlocks}.
- * Axiom and Buildprint are both optional: without Buildprint nothing shows outside ghost mode.
+ * Outside ghost mode, the layer is storage for the editing session; {@link DeletionRenderer} draws it when
+ * {@link Config#showGhostBlocks} is on. Edits are also recorded to a Buildprint blueprint when that mod is present.
+ * Axiom and Buildprint are both optional.
  */
 public final class GhostLayer {
     private static final String OWNER = "ghostwright";
@@ -244,8 +241,6 @@ public final class GhostLayer {
         if (states.length == 0 || buildprintBroken) return;
         try {
             String[] prev = BuildprintBlueprints.set(OWNER, Config.INSTANCE.blueprintName(), xyz, states);
-            previewShown.clear(); // the write may reset visibility
-            updatePreview();
             if (prev == null && mc.player != null) {
                 String why = BuildprintBlueprints.problem(OWNER);
                 mc.player.sendOverlayMessage(Component.translatable("ghostwright.blueprint_failed", why == null ? "?" : Component.translatable(why)));
@@ -255,26 +250,6 @@ public final class GhostLayer {
             buildprintBroken = true;
             Ghostwright.LOG.warn("Buildprint API changed; blueprint writes disabled", e);
             if (mc.player != null) mc.player.sendSystemMessage(Component.translatable("ghostwright.buildprint_incompatible"));
-        }
-    }
-
-    /** Visibility last set per schematic id; setVisible every tick made Buildprint lag while the preview showed. */
-    // ponytail: never pruned, one entry per Ghostwright schematic id
-    private static final Int2BooleanOpenHashMap previewShown = new Int2BooleanOpenHashMap();
-
-    private static void updatePreview() {
-        if (buildprintBroken) return;
-        try {
-            boolean visible = !GhostMode.active() && Config.INSTANCE.showGhostBlocks;
-            for (LoadedSchematic schematic : SchematicManager.all()) {
-                if (!OWNER.equals(schematic.owner())) continue;
-                if (previewShown.containsKey(schematic.id()) && previewShown.get(schematic.id()) == visible) continue;
-                schematic.setVisible(visible);
-                previewShown.put(schematic.id(), visible);
-            }
-        } catch (LinkageError e) {
-            if (!buildprintBroken) Ghostwright.LOG.warn("Buildprint schematic API changed; preview updates disabled", e);
-            buildprintBroken = true;
         }
     }
 
@@ -373,7 +348,7 @@ public final class GhostLayer {
         bind(level);
         if (!ghostMode) {
             restoreAll(level);
-            updatePreview();
+            DeletionRenderer.configChanged(); // placements are drawn only outside ghost mode
             return;
         }
         for (Long2ObjectOpenHashMap<BlockState> cells : bySection.values()) {
@@ -382,12 +357,7 @@ public final class GhostLayer {
                 apply(level, e.getLongKey(), e.getValue());
             }
         }
-        updatePreview();
-    }
-
-    /** Show-ghost-blocks option flipped; only Buildprint visibility changes. */
-    static void refresh() {
-        updatePreview();
+        DeletionRenderer.configChanged();
     }
 
 
@@ -535,7 +505,6 @@ public final class GhostLayer {
     static void tick(Minecraft mc) {
         if (mc.level == null) return;
         ensureLoaded(mc); // follows dimension changes
-        updatePreview(); // Buildprint may finish loading schematics asynchronously
         if (unsaved && ++saveTimer >= 100) save();
     }
 

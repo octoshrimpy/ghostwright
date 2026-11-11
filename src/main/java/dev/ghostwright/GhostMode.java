@@ -60,6 +60,15 @@ public final class GhostMode {
         return active;
     }
 
+    /** The real inventory: the copy saved on entry while ghost mode has swapped it out. */
+    static ItemStack[] realInventory(LocalPlayer p) {
+        if (active && savedInv != null) return savedInv;
+        Inventory inv = p.getInventory();
+        ItemStack[] all = new ItemStack[inv.getContainerSize()];
+        for (int i = 0; i < all.length; i++) all[i] = inv.getItem(i);
+        return all;
+    }
+
     /** Connection firewall. Only serverbound packets are filtered, so the integrated server is untouched. */
     public static boolean allowed(Packet<?> packet) {
         if (packet.type().flow() != PacketFlow.SERVERBOUND) return true;

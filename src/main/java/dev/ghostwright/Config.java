@@ -89,7 +89,6 @@ public final class Config {
     static void save() {
         INSTANCE.clamp();
         DeletionRenderer.configChanged();
-        GhostLayer.refresh();
         try {
             Files.writeString(FILE, GSON.toJson(INSTANCE));
         } catch (Exception e) {

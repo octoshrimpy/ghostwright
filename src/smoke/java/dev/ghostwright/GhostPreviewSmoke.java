@@ -1,8 +1,5 @@
 package dev.ghostwright;
 
-import com.buildprint.schematic.Placement;
-import com.buildprint.schematic.SchematicManager;
-import com.buildprint.schematic.model.Schematic;
 import java.util.Comparator;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -10,7 +7,7 @@ import net.fabricmc.loader.impl.FabricLoaderImpl;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 
-/** Standalone regression checks for preview visibility and duplicate server-state packets. */
+/** Standalone regression checks for duplicate server-state packets. */
 public final class GhostPreviewSmoke {
     public static void main(String[] args) throws Exception {
         Path directory = Files.createTempDirectory("ghostwright-preview-check-");
@@ -20,30 +17,16 @@ public final class GhostPreviewSmoke {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
 
-        var ghost = SchematicManager.add("Ghostwright", new Schematic(1, 1, 1), new Placement(0, 0, 0));
-        ghost.setOwner("ghostwright");
-        var other = SchematicManager.add("Other blueprint", new Schematic(1, 1, 1), new Placement(0, 0, 0));
         var active = GhostMode.class.getDeclaredField("active");
         active.setAccessible(true);
         try {
             checkDuplicateServerStateGuards();
-            for (boolean editing : new boolean[]{false, true, false}) {
-                active.setBoolean(null, editing);
-                for (boolean show : new boolean[]{false, true, false, true}) {
-                    Config.INSTANCE.showGhostBlocks = show;
-                    GhostLayer.refresh();
-                    if (ghost.isVisible() != (!editing && show))
-                        throw new AssertionError("Preview mismatch: editing=" + editing + ", show=" + show);
-                    if (!other.isVisible()) throw new AssertionError("Unrelated blueprint visibility changed");
-                }
-            }
-            System.out.println("PASS: G transitions, repeated H toggles, duplicate server state packets; unrelated blueprint unchanged");
+            System.out.println("PASS: duplicate server state packets");
         } catch (Exception | Error failure) {
             failure.printStackTrace(new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.err)));
             throw failure;
         } finally {
             active.setBoolean(null, false);
-            SchematicManager.clear();
             try (var files = Files.walk(directory)) {
                 for (Path path : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
             }

@@ -18,7 +18,7 @@ public final class SoftDepsSmoke {
         Bootstrap.bootStrap();
 
         for (String name : List.of("Ghostwright", "Config", "AxiomBridge", "GhostMode", "GhostLayer", "GhostOperations",
-                "GhostOperationsScreen", "CoopScreen", "DeletionRenderer", "GhostInventory", "ParkedBody", "PeerGhost", "Link", "Session"))
+                "GhostOperationsScreen", "CoopScreen", "DeletionRenderer", "GhostInventory", "ParkedBody", "PeerGhost", "Link", "Session", "Materials"))
             Class.forName("dev.ghostwright." + name, true, SoftDepsSmoke.class.getClassLoader());
 
         check(!GhostOperations.AXIOM, "Axiom absent");
@@ -29,7 +29,6 @@ public final class SoftDepsSmoke {
         AxiomBridge.restoreHistory();
         AxiomBridge.clearGhostHistory();
         AxiomBridge.revoke();
-        GhostLayer.refresh(); // reaches the Buildprint preview
         check(!GhostOperations.canConvert() && !GhostOperations.canEdit(null), "Axiom-only actions off");
         check(!GhostMode.serverEvent(false, "teleport", new net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket(0)),
             "server packets apply outside ghost mode");
@@ -50,6 +49,15 @@ public final class SoftDepsSmoke {
         check(GhostOperations.recent().size() == 1000 && GhostOperations.position() == 999, "capped");
         LocalHistory.clear();
         check(!GhostOperations.canUndo() && !GhostOperations.canRedo(), "cleared");
+        var cells = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<net.minecraft.world.level.block.state.BlockState>();
+        var stone = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
+        var dirt = net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState();
+        var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+        cells.put(1, stone); cells.put(2, stone); cells.put(3, stone); cells.put(4, stone); cells.put(5, dirt); cells.put(6, air);
+        var need = Materials.needed(List.of(cells), p -> p == 4 ? stone : air);
+        check(need.size() == 2 && need.getInt(stone.getBlock().asItem()) == 3 && need.getInt(dirt.getBlock().asItem()) == 1, "materials count");
+        var rows = Materials.rows(need, new net.minecraft.world.item.ItemStack[0]);
+        check(rows.getFirst().need() == 3 && rows.getFirst().item() == stone.getBlock().asItem() && rows.getLast().have() == 0, "materials rows"); // have-count untested: ItemStack needs bound components
         System.out.println("SoftDepsSmoke OK");
         System.exit(0); // Bootstrap leaves non-daemon threads
     }

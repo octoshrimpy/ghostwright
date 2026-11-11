@@ -31,15 +31,17 @@ import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 
 /**
- * Red outlines over real blocks that a ghost edit deleted.
+ * Red outlines over real blocks that a ghost edit deleted, and (when shown outside ghost mode) translucent
+ * boxes tinted by block map color where a ghost edit placed a block.
  * One persistent GPU buffer per section, rebaked only when that section is marked dirty
  * (deletion change, block update, chunk load). The frame path only culls, sorts and draws.
  */
 public final class DeletionRenderer {
-    // Color and thickness are baked into vertices; read from Config at bake time (configChanged rebakes all).
+    // Color and thickness are baked into vertices; read from Config at bake time (configChanged rebakes all, incl. on mode/H toggles).
     private static int color;
     private static float t;                      // half line thickness
     private static final float PAD = 0.004f;    // keep lines off the block faces
+    private static final int PLACED_ALPHA = 0x80 << 24;
     private static final int BAKE_SECTIONS_PER_FRAME = 8;
     private static final int ANCHOR_GRID = 1024;  // vertices are baked relative to this grid to keep float precision
     private static final Supplier<String> LABEL = () -> "ghostwright deletions";
@@ -122,6 +124,16 @@ public final class DeletionRenderer {
         }
     }
 
+    // By default outlines show only while ghost mode is off; while on, the deleted blocks are hidden as local air.
+    private static boolean outlines() {
+        return Config.INSTANCE.showDeletionOutlines && !(Config.INSTANCE.outlinesOnlyOutsideGhost && GhostMode.active());
+    }
+
+    /** In ghost mode the ghost blocks are real local blocks, so boxes only draw outside it. */
+    private static boolean placements() {
+        return Config.INSTANCE.showGhostBlocks && !GhostMode.active();
+    }
+
     static void clear() {
         for (Mesh m : list) m.free();
         meshes.clear();
@@ -130,9 +142,8 @@ public final class DeletionRenderer {
     }
 
     public static void render(LevelRenderContext ctx) {
-        // By default outlines show only while ghost mode is off; while on, the deleted blocks are hidden as local air.
         Config cfg = Config.INSTANCE;
-        if (list.isEmpty() || !cfg.showDeletionOutlines || (cfg.outlinesOnlyOutsideGhost && GhostMode.active())) return;
+        if (list.isEmpty() || !outlines() && !placements()) return;
         ClientLevel level = Minecraft.getInstance().level;
         if (level == null) return;
         CameraRenderState cam = ctx.levelState().cameraRenderState;
@@ -201,7 +212,6 @@ public final class DeletionRenderer {
     /** Rebuild dirty sections nearest-first, bounded by count and time. */
     private static void bakeNearest(ClientLevel level, double px, double py, double pz, double maxDistSq) {
         long start = System.nanoTime(), budget = (long) (Config.INSTANCE.bakeBudgetMs * 1_000_000L);
-        color = Config.INSTANCE.outlineColor;
         t = Config.INSTANCE.lineThickness * 0.5f;
         for (int done = 0; done < BAKE_SECTIONS_PER_FRAME && dirtyCount > 0; done++) {
             int best = -1;
@@ -237,14 +247,23 @@ public final class DeletionRenderer {
         if (bytes == null) bytes = new ByteBufferBuilder(1 << 16);
         BufferBuilder bb = new BufferBuilder(bytes, PrimitiveTopology.QUADS, RenderTypes.debugFilledBox().format());
         int boxes = 0;
+        int outlineColor = Config.INSTANCE.outlineColor;
+        boolean outlines = outlines(), placements = placements();
         for (var it = cells.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
             Long2ObjectMap.Entry<BlockState> e = it.next();
-            if (!e.getValue().isAir()) continue; // a placement, not a deletion
+            BlockState ghost = e.getValue();
+            boolean deletion = ghost.isAir();
+            if (deletion ? !outlines : !placements) continue;
             long packed = e.getLongKey();
             cursor.set(packed);
-            if (GhostLayer.realState(level, cursor, packed).isAir()) continue; // real world already matches
+            if (GhostLayer.realState(level, cursor, packed) == ghost) continue; // real world already matches
             float x = cursor.getX() - anchorX, y = cursor.getY() - anchorY, z = cursor.getZ() - anchorZ;
-            emitBox(bb, x - PAD, y - PAD, z - PAD, x + 1 + PAD, y + 1 + PAD, z + 1 + PAD);
+            if (deletion) { color = outlineColor; emitBox(bb, x - PAD, y - PAD, z - PAD, x + 1 + PAD, y + 1 + PAD, z + 1 + PAD); }
+            else {
+                // ponytail: flat map-color boxes, not real block models; upgrade by baking the block model into a translucent buffer
+                color = PLACED_ALPHA | ghost.getMapColor(level, cursor).col;
+                emitFilled(bb, x - PAD, y - PAD, z - PAD, x + 1 + PAD, y + 1 + PAD, z + 1 + PAD);
+            }
             boxes++;
         }
         try (MeshData mesh = bb.build()) {
@@ -254,6 +273,15 @@ public final class DeletionRenderer {
             m.boxes = boxes;
         }
         return true;
+    }
+
+    private static void emitFilled(VertexConsumer c, float x0, float y0, float z0, float x1, float y1, float z1) {
+        quad(c, x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0);
+        quad(c, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1);
+        quad(c, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1);
+        quad(c, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1);
+        quad(c, x0, y0, z0, x0, y1, z0, x0, y1, z1, x0, y0, z1);
+        quad(c, x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1);
     }
 
     private static void emitBox(VertexConsumer c, float x0, float y0, float z0, float x1, float y1, float z1) {
