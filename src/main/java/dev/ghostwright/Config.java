@@ -42,6 +42,8 @@ public final class Config implements ModMenuApi {
     public boolean restorePosition = true;
     public boolean showParkedBody = true;
     public boolean keepGhostInventory = true;
+    // Co-op (chat rendezvous): %s = player, %s = payload
+    public String whisperCommand = "msg %s %s";
     // Buildprint
     public String blueprintName = "Ghostwright";
     // Ghost blocks in the real world

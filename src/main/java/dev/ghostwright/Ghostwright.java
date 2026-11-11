@@ -3,9 +3,11 @@ package dev.ghostwright;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.moulberry.axiom.editor.EditorUI;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.KeyMapping;
@@ -66,6 +68,9 @@ public final class Ghostwright implements ClientModInitializer {
             GhostLayer.chunkLoaded(level, chunk.getPos().x(), chunk.getPos().z());
             DeletionRenderer.chunkLoaded(level, chunk.getPos().x(), chunk.getPos().z());
         });
+        ClientCommandRegistrationCallback.EVENT.register((d, ctx) -> Link.register(d));
+        ClientReceiveMessageEvents.ALLOW_CHAT.register((msg, signed, profile, bound, time) -> !Link.onChat(msg));
+        ClientReceiveMessageEvents.ALLOW_GAME.register((msg, overlay) -> !Link.onChat(msg));
         LevelRenderEvents.BEFORE_GIZMOS.register(DeletionRenderer::render);
     }
 }
