@@ -202,6 +202,7 @@ public final class GhostMode {
      * the restored state (returns false). Off and deferrable: hold the packet until exit (returns true = cancel).
      */
     public static boolean serverEvent(boolean autoExit, String why, Packet<ClientGamePacketListener> deferrable) {
+        if (!active) return false; // outside ghost mode every packet applies normally
         if (autoExit) {
             Ghostwright.LOG.info("Exiting ghost mode due to server event: {}", why);
             exit(Minecraft.getInstance(), "ghostwright.aborted", why);

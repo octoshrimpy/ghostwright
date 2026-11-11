@@ -31,6 +31,8 @@ public final class SoftDepsSmoke {
         AxiomBridge.revoke();
         GhostLayer.refresh(); // reaches the Buildprint preview
         check(!GhostOperations.canConvert() && !GhostOperations.canEdit(null), "Axiom-only actions off");
+        check(!GhostMode.serverEvent(false, "teleport", new net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket(0)),
+            "server packets apply outside ghost mode");
 
         ArrayList<String> log = new ArrayList<>();
         for (String id : List.of("a", "b", "c")) LocalHistory.push(id, () -> log.add("-" + id), () -> log.add("+" + id));
