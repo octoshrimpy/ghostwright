@@ -1,0 +1,53 @@
+package dev.ghostwright;
+
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.security.GeneralSecurityException;
+import java.security.KeyPair;
+import java.util.List;
+import javax.crypto.SecretKey;
+
+/** Standalone check of the co-op handshake crypto and whisper sender detection. */
+public final class LinkSmoke {
+    public static void main(String[] args) throws Exception {
+        KeyPair a = Link.keys(), b = Link.keys(), eve = Link.keys();
+        byte[] pubA = Link.raw(a), pubB = Link.raw(b);
+        SecretKey inviter = Link.agree(a, pubB, pubA, pubB), invitee = Link.agree(b, pubA, pubA, pubB);
+        InetSocketAddress addr = new InetSocketAddress(InetAddress.getByAddress(new byte[] {(byte) 203, 0, 113, 7}), 54321);
+
+        byte[] sealed = Link.seal(invitee, 'A', 42, addr);
+        Link.Sealed in = Link.unseal(inviter, 'A', sealed, 0);
+        check(in.token() == 42 && in.addr().equals(addr), "round trip");
+        check(sealed.length == 12 + 10 + 16, "sealed size");
+        for (int i = 0; i + 4 <= sealed.length; i++)
+            check(!(sealed[i] == (byte) 203 && sealed[i + 1] == 0 && sealed[i + 2] == 113 && sealed[i + 3] == 7), "plain IP in payload");
+
+        rejects(() -> Link.unseal(inviter, 'C', sealed, 0), "A replayed as C");
+        rejects(() -> Link.unseal(Link.agree(eve, pubA, pubA, Link.raw(eve)), 'A', sealed, 0), "third party key");
+        byte[] tampered = sealed.clone();
+        tampered[20] ^= 1;
+        rejects(() -> Link.unseal(inviter, 'A', tampered, 0), "tampered ciphertext");
+
+        List<String> online = List.of("Alice", "Mallory", "Al");
+        check("Mallory".equals(Link.sender("<Mallory> Alice ", online)), "first name wins over a name typed in the message");
+        check("Alice".equals(Link.sender("[Alice -> me] ", online)), "plugin format");
+        check(Link.sender("<Malice> ", online) == null, "name inside a longer word");
+        check(Link.sender("[Server] ", online) == null, "no sender");
+        System.out.println("LinkSmoke OK");
+    }
+
+    private interface Attempt { void run() throws Exception; }
+
+    private static void rejects(Attempt attempt, String what) throws Exception {
+        try {
+            attempt.run();
+        } catch (GeneralSecurityException expected) {
+            return;
+        }
+        throw new AssertionError("accepted: " + what);
+    }
+
+    private static void check(boolean ok, String what) {
+        if (!ok) throw new AssertionError(what);
+    }
+}

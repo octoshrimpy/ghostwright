@@ -63,14 +63,15 @@ public final class Ghostwright implements ClientModInitializer {
             GhostMode.drop(); // saves the ghost inventory
             GhostInventory.unload();
             GhostLayer.unload();
+            Link.reset();
         });
         ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
             GhostLayer.chunkLoaded(level, chunk.getPos().x(), chunk.getPos().z());
             DeletionRenderer.chunkLoaded(level, chunk.getPos().x(), chunk.getPos().z());
         });
         ClientCommandRegistrationCallback.EVENT.register((d, ctx) -> Link.register(d));
-        ClientReceiveMessageEvents.ALLOW_CHAT.register((msg, signed, profile, bound, time) -> !Link.onChat(msg));
-        ClientReceiveMessageEvents.ALLOW_GAME.register((msg, overlay) -> !Link.onChat(msg));
+        ClientReceiveMessageEvents.ALLOW_CHAT.register((msg, signed, profile, bound, time) -> !Link.onChat(msg, profile == null ? null : profile.name()));
+        ClientReceiveMessageEvents.ALLOW_GAME.register((msg, overlay) -> !Link.onChat(msg, null));
         LevelRenderEvents.BEFORE_GIZMOS.register(DeletionRenderer::render);
     }
 }

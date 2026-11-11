@@ -53,8 +53,14 @@ tasks.register('checkGhostOperations', JavaExec) {
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
 }
 
+tasks.register('checkLink', JavaExec) {
+    dependsOn smokeClasses
+    classpath = sourceSets.smoke.runtimeClasspath
+    mainClass = 'dev.ghostwright.LinkSmoke'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+}
 
-check.dependsOn checkGhostPreview, checkGhostOperations
+check.dependsOn checkGhostPreview, checkGhostOperations, checkLink
 
 processResources {
     inputs.property 'version', project.version

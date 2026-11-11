@@ -204,9 +204,10 @@ public final class GhostLayer {
         return state.isAir() ? AIR : BlockStateParser.serialize(state);
     }
 
+    /** Dimension only: linked peers share a server by construction, and each client names that server differently. */
     static int keyHash() {
-        String k = loadedKey;
-        return k == null ? 0 : k.hashCode();
+        ClientLevel level = Minecraft.getInstance().level;
+        return level == null ? 0 : level.dimension().identifier().toString().hashCode();
     }
 
     /** A peer's edits (null state = back to the real block): same as a local edit, minus the rebroadcast. */

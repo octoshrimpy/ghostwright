@@ -59,6 +59,7 @@ final class Session {
 
     /** Send our whole layer so both sides start from the union of their edits. */
     void snapshot() {
+        GhostLayer.ensureLoaded(Minecraft.getInstance());
         for (var cells : GhostLayer.bySection.values())
             for (var it = cells.long2ObjectEntrySet().fastIterator(); it.hasNext();) {
                 var e = it.next();
