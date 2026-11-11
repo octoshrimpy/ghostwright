@@ -4,6 +4,7 @@ import com.buildprint.api.BuildprintBlueprints;
 import net.fabricmc.loader.api.FabricLoader;
 import com.buildprint.schematic.LoadedSchematic;
 import com.buildprint.schematic.SchematicManager;
+import it.unimi.dsi.fastutil.ints.Int2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -217,6 +218,7 @@ public final class GhostLayer {
         if (states.length == 0 || buildprintBroken) return;
         try {
             String[] prev = BuildprintBlueprints.set(OWNER, Config.INSTANCE.blueprintName(), xyz, states);
+            previewShown.clear(); // the write may reset visibility
             updatePreview();
             if (prev == null && mc.player != null) {
                 String why = BuildprintBlueprints.problem(OWNER);
@@ -230,13 +232,19 @@ public final class GhostLayer {
         }
     }
 
+    /** Visibility last set per schematic id; setVisible every tick made Buildprint lag while the preview showed. */
+    // ponytail: never pruned, one entry per Ghostwright schematic id
+    private static final Int2BooleanOpenHashMap previewShown = new Int2BooleanOpenHashMap();
+
     private static void updatePreview() {
         if (buildprintBroken) return;
         try {
             boolean visible = !GhostMode.active() && Config.INSTANCE.showGhostBlocks;
             for (LoadedSchematic schematic : SchematicManager.all()) {
-                if (OWNER.equals(schematic.owner()))
-                    schematic.setVisible(visible);
+                if (!OWNER.equals(schematic.owner())) continue;
+                if (previewShown.containsKey(schematic.id()) && previewShown.get(schematic.id()) == visible) continue;
+                schematic.setVisible(visible);
+                previewShown.put(schematic.id(), visible);
             }
         } catch (LinkageError e) {
             if (!buildprintBroken) Ghostwright.LOG.warn("Buildprint schematic API changed; preview updates disabled", e);
