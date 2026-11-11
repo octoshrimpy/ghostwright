@@ -168,9 +168,11 @@ public final class GhostLayer {
                     if (cells.isEmpty()) bySection.remove(section); changed(section);
                 }
                 unapply(level, packed);
+                Session.broadcast(packed, null);
             } else {
                 bySection.computeIfAbsent(section, k -> new Long2ObjectOpenHashMap<>()).put(packed, e.getValue());
                 changed(section); apply(level, packed, e.getValue());
+                Session.broadcast(packed, e.getValue());
             }
         }
         int[] xyz = new int[change.snapshot().size() * 3]; String[] states = new String[change.snapshot().size()]; int i = 0;
@@ -193,11 +195,46 @@ public final class GhostLayer {
                 changed(section);
             }
             unapply(level, packed);
+            Session.broadcast(packed, null);
             return AIR;
         }
         if (bySection.computeIfAbsent(section, k -> new Long2ObjectOpenHashMap<>()).put(packed, state) != state) changed(section);
         apply(level, packed, state);
+        Session.broadcast(packed, state);
         return state.isAir() ? AIR : BlockStateParser.serialize(state);
+    }
+
+    static int keyHash() {
+        String k = loadedKey;
+        return k == null ? 0 : k.hashCode();
+    }
+
+    /** A peer's edits (null state = back to the real block): same as a local edit, minus the rebroadcast. */
+    static void remote(long[] packed, BlockState[] states) {
+        Minecraft mc = Minecraft.getInstance();
+        ClientLevel level = mc.level;
+        if (level == null) return;
+        ensureLoaded(mc);
+        IntArrayList xyz = new IntArrayList();
+        ArrayList<String> out = new ArrayList<>();
+        for (int i = 0; i < packed.length; i++) {
+            long p = packed[i], section = SectionPos.blockToSection(p);
+            BlockState s = states[i];
+            if (s == null) {
+                Long2ObjectOpenHashMap<BlockState> cells = bySection.get(section);
+                if (cells != null && cells.remove(p) != null) {
+                    if (cells.isEmpty()) bySection.remove(section);
+                    changed(section);
+                }
+                unapply(level, p);
+            } else {
+                if (bySection.computeIfAbsent(section, k -> new Long2ObjectOpenHashMap<>()).put(p, s) != s) changed(section);
+                if (GhostMode.active()) apply(level, p, s);
+            }
+            xyz.add(BlockPos.getX(p)); xyz.add(BlockPos.getY(p)); xyz.add(BlockPos.getZ(p));
+            out.add(s == null || s.isAir() ? AIR : BlockStateParser.serialize(s));
+        }
+        blueprint(mc, xyz.toIntArray(), out.toArray(String[]::new));
     }
 
     private static void blueprint(Minecraft mc, int[] xyz, String[] states) {

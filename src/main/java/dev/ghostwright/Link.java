@@ -24,8 +24,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.client.multiplayer.PlayerInfo;
 
 /**
- * Milestone 1 of co-op: rendezvous over a private chat message, STUN for our public UDP address, then a
- * hole-punched ping/pong. No game state moves yet. Chat payload: "gw1." + base64url(type, token, ip, port).
+ * Co-op link setup: rendezvous over a private chat message, STUN for our public UDP address, then a
+ * hole-punched ping/pong that hands the socket to a {@link Session}. Chat payload: "gw1." + base64url(type, token, ip, port).
  */
 final class Link {
     private static final Pattern MSG = Pattern.compile("gw1\\.([A-Za-z0-9_-]{12,})");
@@ -43,7 +43,8 @@ final class Link {
         d.register(ClientCommands.literal("ghostwright")
             .then(ClientCommands.literal("invite").then(ClientCommands.argument("player", StringArgumentType.word())
                 .executes(c -> { invite(StringArgumentType.getString(c, "player")); return 1; })))
-            .then(ClientCommands.literal("accept").executes(c -> { accept(); return 1; })));
+            .then(ClientCommands.literal("accept").executes(c -> { accept(); return 1; }))
+            .then(ClientCommands.literal("leave").executes(c -> { Session.closeAll(); return 1; })));
     }
 
     // ---- chat rendezvous ----
@@ -156,33 +157,34 @@ final class Link {
         return null;
     }
 
-    /** Both sides call this at about the same time: send pings at the peer, answer theirs, report the first pong. */
+    /** Both sides call this at about the same time: ping the peer, answer theirs; the first pong becomes a Session. */
     private static void punch(DatagramSocket s, int token, InetSocketAddress peer, String name) {
         Thread t = new Thread(() -> {
-            try (s) {
-                long end = System.nanoTime() + 15_000_000_000L, linger = 0;
-                boolean up = false;
+            try {
+                long end = System.nanoTime() + 15_000_000_000L;
                 s.setSoTimeout(250);
                 byte[] buf = new byte[32];
-                while (System.nanoTime() < end && (linger == 0 || System.nanoTime() < linger)) {
+                while (System.nanoTime() < end) {
                     send(s, peer, 'P', token, System.nanoTime());
                     try {
                         DatagramPacket p = new DatagramPacket(buf, buf.length);
                         s.receive(p);
                         ByteBuffer b = ByteBuffer.wrap(buf, 0, p.getLength());
-                        if (p.getLength() < 17 || b.getInt() != 0x47575031 || b.getInt() != token) continue; // "GWP1"
+                        if (p.getLength() < 17 || b.getInt() != Session.MAGIC || b.getInt() != token) continue;
                         char type = (char) b.get();
                         long sent = b.getLong();
                         if (type == 'P') send(s, (InetSocketAddress) p.getSocketAddress(), 'R', token, sent);
-                        else if (!up) {
-                            up = true;
-                            say(Component.literal("Direct link to " + name + " is up (" + (System.nanoTime() - sent) / 1_000_000 + " ms)."));
-                            linger = System.nanoTime() + 1_500_000_000L; // keep answering so they get a pong too
+                        else {
+                            say(Component.literal("Direct link to " + name + " is up (" + (System.nanoTime() - sent) / 1_000_000 + " ms). Syncing ghost blocks."));
+                            new Session(s, peer, token, name).run(); // keeps the socket until the link closes
+                            return;
                         }
                     } catch (SocketTimeoutException ignored) {}
                 }
-                if (!up) say(Component.literal("No direct link to " + name + " (NAT blocked it, or they didn't accept)."));
+                s.close();
+                say(Component.literal("No direct link to " + name + " (NAT blocked it, or they didn't accept)."));
             } catch (IOException e) {
+                s.close();
                 say(Component.literal("Link error: " + e.getMessage()));
             }
         }, "ghostwright-link");
@@ -191,11 +193,11 @@ final class Link {
     }
 
     private static void send(DatagramSocket s, InetSocketAddress to, char type, int token, long time) throws IOException {
-        byte[] d = ByteBuffer.allocate(17).putInt(0x47575031).putInt(token).put((byte) type).putLong(time).array();
+        byte[] d = ByteBuffer.allocate(17).putInt(Session.MAGIC).putInt(token).put((byte) type).putLong(time).array();
         s.send(new DatagramPacket(d, d.length, to));
     }
 
-    private static void say(Component c) {
+    static void say(Component c) {
         Minecraft mc = Minecraft.getInstance();
         mc.execute(() -> { if (mc.player != null) mc.player.sendSystemMessage(c); });
     }
