@@ -112,6 +112,7 @@ final class Link {
         Minecraft mc = Minecraft.getInstance();
         List<String> online = others(mc);
         String claim = new String(msg, want, msg.length - want, StandardCharsets.US_ASCII);
+        if (claim.equalsIgnoreCase(mc.getUser().getName())) return true; // the server echoing our own whisper
         String from = resolve(verified != null ? verified : sender(s.substring(0, m.start()), online), claim, online);
         msg = Arrays.copyOf(msg, want);
         if (from == null) {
