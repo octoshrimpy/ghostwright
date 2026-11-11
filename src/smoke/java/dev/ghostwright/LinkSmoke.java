@@ -15,10 +15,15 @@ public final class LinkSmoke {
         SecretKey inviter = Link.agree(a, pubB, pubA, pubB), invitee = Link.agree(b, pubA, pubA, pubB);
         InetSocketAddress addr = new InetSocketAddress(InetAddress.getByAddress(new byte[] {(byte) 203, 0, 113, 7}), 54321);
 
-        byte[] sealed = Link.seal(invitee, 'A', 42, addr);
+        InetSocketAddress addr6 = new InetSocketAddress(InetAddress.getByName("2001:db8::7"), 54322);
+        byte[] sealed = Link.seal(invitee, 'A', 42, addr, addr6);
         Link.Sealed in = Link.unseal(inviter, 'A', sealed, 0);
-        check(in.token() == 42 && in.addr().equals(addr), "round trip");
-        check(sealed.length == 12 + 10 + 16, "sealed size");
+        check(in.token() == 42 && in.addr().equals(addr) && in.addr6().equals(addr6), "round trip");
+        check(in.candidates().equals(List.of(addr6, addr)), "IPv6 tried first");
+        check(Link.unseal(inviter, 'A', Link.seal(invitee, 'A', 42, addr, null), 0).addr6() == null, "no IPv6");
+        check(sealed.length == 12 + 28 + 16, "sealed size");
+        check(Link.globalV6(addr6.getAddress().getAddress()) && !Link.globalV6(InetAddress.getByName("fe80::1").getAddress())
+            && !Link.globalV6(InetAddress.getByName("fd00::1").getAddress()), "global IPv6 only");
         for (int i = 0; i + 4 <= sealed.length; i++)
             check(!(sealed[i] == (byte) 203 && sealed[i + 1] == 0 && sealed[i + 2] == 113 && sealed[i + 3] == 7), "plain IP in payload");
 

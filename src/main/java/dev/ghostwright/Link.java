@@ -33,6 +33,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.Collections;
+import java.net.NetworkInterface;
+import java.net.Inet6Address;
+import java.net.Inet4Address;
 import java.nio.charset.StandardCharsets;
 import javax.crypto.Cipher;
 import javax.crypto.KeyAgreement;
@@ -62,13 +66,16 @@ final class Link {
     private static final Pattern MSG = Pattern.compile("gw2[.-]([A-Za-z0-9_-]{40,})"); // "." from <= 0.5.1
     private static final SecureRandom RNG = new SecureRandom();
     private static final long INVITE_MS = 60_000;
-    private static final int KEY = 32, SEALED = 12 + 10 + 16; // iv + (token, ip, port) + GCM tag
+    private static final int KEY = 32, SEALED = 12 + 28 + 16; // iv + (token, ip4, port, ip6, port) + GCM tag
     private static final byte[] X25519_X509 = HexFormat.of().parseHex("302a300506032b656e032100");
 
     private record Out(KeyPair keys, long expires) {}
     private record Offer(String peer, byte[] pub, long expires) {}
     private record Waiting(DatagramSocket sock, SecretKey key, int token, String peer) {}
-    record Sealed(int token, InetSocketAddress addr) {}
+    /** addr6: null when that side has no global IPv6 address. */
+    record Sealed(int token, InetSocketAddress addr, InetSocketAddress addr6) {
+        List<InetSocketAddress> candidates() { return addr6 == null ? List.of(addr) : List.of(addr6, addr); }
+    }
 
     private static final Map<String, Out> outgoing = new HashMap<>();    // lowercase invitee -> our invite
     private static final Map<String, Offer> offers = new HashMap<>();    // random local id -> invite we could accept
@@ -81,7 +88,8 @@ final class Link {
                 .executes(c -> { invite(StringArgumentType.getString(c, "player")); return 1; })))
             .then(ClientCommands.literal("accept").then(ClientCommands.argument("id", StringArgumentType.word())
                 .executes(c -> { accept(StringArgumentType.getString(c, "id")); return 1; })))
-            .then(ClientCommands.literal("leave").executes(c -> { Session.closeAll(); return 1; })));
+            .then(ClientCommands.literal("leave").executes(c -> { Session.closeAll(); return 1; }))
+            .then(ClientCommands.literal("nat").executes(c -> { nat(); return 1; })));
     }
 
     /** Disconnect: invites name players on the server we just left. */
@@ -193,8 +201,8 @@ final class Link {
         outgoing.remove(lower(from));
         withAddress((s, mine) -> {
             try {
-                whisper(from, concat(new byte[] {'C'}, seal(key, 'C', in.token, mine)));
-                punch(s, in.token, in.addr, from);
+                whisper(from, concat(new byte[] {'C'}, seal(key, 'C', in.token, mine, ipv6(s))));
+                punch(s, in.token, in.candidates(), from);
             } catch (GeneralSecurityException e) {
                 s.close();
                 say(Component.literal("Link error: " + e.getMessage()));
@@ -209,7 +217,7 @@ final class Link {
         Sealed in = unseal(w.key, 'C', msg, 1);
         if (in.token != w.token) return;
         waiting.remove(lower(from));
-        punch(w.sock, w.token, in.addr, w.peer);
+        punch(w.sock, w.token, in.candidates(), w.peer);
     }
 
     static void invite(String peer) {
@@ -237,7 +245,7 @@ final class Link {
                 Waiting w = new Waiting(s, key, RNG.nextInt(), o.peer);
                 Waiting old = waiting.put(lower(o.peer), w);
                 if (old != null) old.sock.close();
-                whisper(o.peer, concat(new byte[] {'A'}, pub, seal(key, 'A', w.token, mine)));
+                whisper(o.peer, concat(new byte[] {'A'}, pub, seal(key, 'A', w.token, mine, ipv6(s))));
                 CompletableFuture.delayedExecutor(30, TimeUnit.SECONDS).execute(() -> Minecraft.getInstance().execute(() -> {
                     if (waiting.remove(lower(o.peer), w)) {
                         s.close();
@@ -287,10 +295,12 @@ final class Link {
         return new SecretKeySpec(d.digest(accepter), "AES");
     }
 
-    static byte[] seal(SecretKey key, char type, int token, InetSocketAddress a) throws GeneralSecurityException {
+    static byte[] seal(SecretKey key, char type, int token, InetSocketAddress a, InetSocketAddress a6) throws GeneralSecurityException {
         byte[] iv = new byte[12];
         RNG.nextBytes(iv);
-        byte[] plain = ByteBuffer.allocate(10).putInt(token).put(a.getAddress().getAddress()).putShort((short) a.getPort()).array();
+        ByteBuffer b = ByteBuffer.allocate(28).putInt(token).put(a.getAddress().getAddress()).putShort((short) a.getPort());
+        if (a6 != null) b.put(a6.getAddress().getAddress()).putShort((short) a6.getPort());
+        byte[] plain = b.array(); // no IPv6: zeros
         return concat(iv, gcm(Cipher.ENCRYPT_MODE, key, type, iv).doFinal(plain));
     }
 
@@ -298,10 +308,14 @@ final class Link {
         Cipher c = gcm(Cipher.DECRYPT_MODE, key, type, Arrays.copyOfRange(msg, at, at + 12));
         ByteBuffer b = ByteBuffer.wrap(c.doFinal(msg, at + 12, msg.length - at - 12));
         int token = b.getInt();
-        byte[] ip = new byte[4];
+        byte[] ip = new byte[4], ip6 = new byte[16];
         b.get(ip);
+        int port = b.getShort() & 0xFFFF;
+        b.get(ip6);
+        int port6 = b.getShort() & 0xFFFF;
         try {
-            return new Sealed(token, new InetSocketAddress(InetAddress.getByAddress(ip), b.getShort() & 0xFFFF));
+            return new Sealed(token, new InetSocketAddress(InetAddress.getByAddress(ip), port),
+                port6 == 0 ? null : new InetSocketAddress(InetAddress.getByAddress(ip6), port6));
         } catch (UnknownHostException e) {
             throw new GeneralSecurityException(e);
         }
@@ -338,8 +352,54 @@ final class Link {
         t.start();
     }
 
+    private static InetSocketAddress stun(DatagramSocket s) { return stun(s, "stun.l.google.com", 19302); }
+
+    /**
+     * IPv6 usually has no NAT, only a stateful firewall that both sides' pings open. Our global address with this
+     * socket's port; null without one, or when the socket is IPv4-only.
+     */
+    // ponytail: first global address found; may pick a stable one over a temporary privacy address
+    static InetSocketAddress ipv6(DatagramSocket s) {
+        if (s.getLocalAddress() instanceof Inet4Address && !s.getLocalAddress().isAnyLocalAddress()) return null;
+        try {
+            for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!n.isUp() || n.isLoopback() || n.isVirtual()) continue;
+                for (InetAddress a : Collections.list(n.getInetAddresses()))
+                    if (a instanceof Inet6Address && globalV6(a.getAddress()))
+                        return new InetSocketAddress(InetAddress.getByAddress(a.getAddress()), s.getLocalPort());
+            }
+        } catch (IOException e) {
+            Ghostwright.LOG.debug("No IPv6", e);
+        }
+        return null;
+    }
+
+    /** Global unicast 2000::/3 only: not link-local, unique-local, multicast or mapped. */
+    static boolean globalV6(byte[] a) { return a.length == 16 && (a[0] & 0xE0) == 0x20; }
+
+    /** Two STUN servers from one socket: a different public port per destination means IPv4 punching can't work. */
+    private static void nat() {
+        Thread t = new Thread(() -> {
+            DatagramSocket s = open();
+            if (s == null) return;
+            try {
+                InetSocketAddress a = stun(s), b = a == null ? null : stun(s, "stun.cloudflare.com", 3478);
+                if (b != null) say(Component.literal(a.getPort() == b.getPort()
+                    ? "IPv4: your NAT keeps the same port. Direct links should work if the other side's does too."
+                    : "IPv4: your NAT changes the port per destination (symmetric NAT). Direct IPv4 links can't work from here."));
+                say(Component.literal(ipv6(s) != null
+                    ? "IPv6: available. Links try it first when both sides have it."
+                    : "IPv6: not available here."));
+            } finally {
+                s.close();
+            }
+        }, "ghostwright-nat");
+        t.setDaemon(true);
+        t.start();
+    }
+
     /** One STUN binding request on this socket; the reply is our public ip:port as the NAT maps this socket. */
-    private static InetSocketAddress stun(DatagramSocket s) {
+    private static InetSocketAddress stun(DatagramSocket s, String host, int stunPort) {
         try {
             ByteBuffer req = ByteBuffer.allocate(20).putShort((short) 1).putShort((short) 0).putInt(0x2112A442);
             byte[] tx = new byte[12];
@@ -347,7 +407,7 @@ final class Link {
             req.put(tx);
             s.setSoTimeout(2000);
             // ponytail: hardcoded public STUN; make it config if Google ever drops it
-            s.send(new DatagramPacket(req.array(), 20, new InetSocketAddress("stun.l.google.com", 19302)));
+            s.send(new DatagramPacket(req.array(), 20, new InetSocketAddress(host, stunPort)));
             byte[] buf = new byte[256];
             DatagramPacket p = new DatagramPacket(buf, buf.length);
             s.receive(p);
@@ -375,7 +435,7 @@ final class Link {
     }
 
     /** Both sides call this at about the same time: ping the peer, answer theirs; the first pong becomes a Session. */
-    private static void punch(DatagramSocket s, int token, InetSocketAddress peer, String name) {
+    private static void punch(DatagramSocket s, int token, List<InetSocketAddress> peers, String name) {
         links.add(s);
         Thread t = new Thread(() -> {
             try {
@@ -383,7 +443,10 @@ final class Link {
                 s.setSoTimeout(250);
                 byte[] buf = new byte[32];
                 while (System.nanoTime() < end) {
-                    send(s, peer, 'P', token, System.nanoTime());
+                    for (InetSocketAddress peer : peers) {
+                        try { send(s, peer, 'P', token, System.nanoTime()); }
+                        catch (IOException e) { /* e.g. no IPv6 route: the other candidate may still work */ }
+                    }
                     try {
                         DatagramPacket p = new DatagramPacket(buf, buf.length);
                         s.receive(p);
@@ -394,7 +457,7 @@ final class Link {
                         if (type == 'P') send(s, (InetSocketAddress) p.getSocketAddress(), 'R', token, sent);
                         else {
                             say(Component.literal("Direct link to " + name + " is up (" + (System.nanoTime() - sent) / 1_000_000 + " ms). Syncing ghost blocks."));
-                            new Session(s, peer, token, name).run(); // keeps the socket until the link closes
+                            new Session(s, (InetSocketAddress) p.getSocketAddress(), token, name).run(); // keeps the socket until the link closes
                             return;
                         }
                     } catch (SocketTimeoutException ignored) {}
