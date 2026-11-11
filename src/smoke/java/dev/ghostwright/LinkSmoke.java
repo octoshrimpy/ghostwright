@@ -42,6 +42,10 @@ public final class LinkSmoke {
         check(Link.resolve(null, "Nobody", online) == null, "carried name must be online");
         check(Link.resolve("Mallory", "Alice", online) == null, "carried name contradicts chat");
         check("Mallory".equals(Link.resolve("Mallory", "", online)), "old format");
+        check(Session.sane(1, 64, -1, 90, 0, 90, 0, 1, 0, 10), "peer state ok");
+        check(!Session.sane(Double.NaN, 64, 0, 0, 0, 0, 0, 0, 0, 10) && !Session.sane(0, 64, 0, Float.NaN, 0, 0, 0, 0, 0, 10)
+            && !Session.sane(4e7, 64, 0, 0, 0, 0, 0, 0, 0, 10) && !Session.sane(0, 64, 0, 0, 0, 0, 99, 0, 0, 10)
+            && !Session.sane(0, 64, 0, 0, 0, 0, 0, 10, 0, 10) && !Session.sane(0, 64, 0, 0, 0, 0, 0, 0, -1, 10), "peer state rejected");
         System.out.println("LinkSmoke OK");
     }
 

@@ -18,7 +18,7 @@ public final class SoftDepsSmoke {
         Bootstrap.bootStrap();
 
         for (String name : List.of("Ghostwright", "Config", "AxiomBridge", "GhostMode", "GhostLayer", "GhostOperations",
-                "GhostOperationsScreen", "CoopScreen", "DeletionRenderer", "GhostInventory", "ParkedBody", "Link", "Session"))
+                "GhostOperationsScreen", "CoopScreen", "DeletionRenderer", "GhostInventory", "ParkedBody", "PeerGhost", "Link", "Session"))
             Class.forName("dev.ghostwright." + name, true, SoftDepsSmoke.class.getClassLoader());
 
         check(!GhostOperations.AXIOM, "Axiom absent");

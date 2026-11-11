@@ -206,7 +206,7 @@ final class Link {
         withAddress((s, mine) -> {
             try {
                 whisper(from, concat(new byte[] {'C'}, seal(key, 'C', in.token, mine, ipv6(s))));
-                punch(s, in.token, in.candidates(), from);
+                punch(s, in.token, in.candidates(), from, true);
             } catch (GeneralSecurityException e) {
                 s.close();
                 say(Component.literal("Link error: " + e.getMessage()));
@@ -221,7 +221,7 @@ final class Link {
         Sealed in = unseal(w.key, 'C', msg, 1);
         if (in.token != w.token) return;
         waiting.remove(lower(from));
-        punch(w.sock, w.token, in.candidates(), w.peer);
+        punch(w.sock, w.token, in.candidates(), w.peer, false);
     }
 
     static void invite(String peer) {
@@ -441,7 +441,7 @@ final class Link {
     }
 
     /** Both sides call this at about the same time: ping the peer, answer theirs; the first pong becomes a Session. */
-    private static void punch(DatagramSocket s, int token, List<InetSocketAddress> candidates, String name) {
+    private static void punch(DatagramSocket s, int token, List<InetSocketAddress> candidates, String name, boolean inviter) {
         links.add(s);
         ArrayList<InetSocketAddress> peers = new ArrayList<>(candidates); // punch thread only
         Thread t = new Thread(() -> {
@@ -469,7 +469,7 @@ final class Link {
                         }
                         else {
                             say(Component.literal("Direct link to " + name + " is up (" + (System.nanoTime() - sent) / 1_000_000 + " ms). Syncing ghost blocks."));
-                            new Session(s, (InetSocketAddress) p.getSocketAddress(), token, name).run(); // keeps the socket until the link closes
+                            new Session(s, (InetSocketAddress) p.getSocketAddress(), token, name, inviter).run(); // keeps the socket until the link closes
                             return;
                         }
                     } catch (SocketTimeoutException ignored) {}

@@ -6,6 +6,7 @@
   "ghostwright.history.break": "Break block",
   "ghostwright.history.place": "Place block",
   "ghostwright.show_blocks.off": "Ghostwright: ghost blocks hidden outside ghost mode",
+  "ghostwright.show_blocks.no_buildprint": "Ghostwright: showing ghost blocks outside ghost mode needs Buildprint",
   "ghostwright.show_blocks.on": "Ghostwright: ghost blocks shown in the real world",
   "ghostwright.on": "Ghostwright: ghost mode ON (nothing is sent to the server)",
   "ghostwright.off": "Ghostwright: ghost mode OFF",

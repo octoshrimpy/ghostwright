@@ -492,6 +492,26 @@ public final class GhostLayer {
         }
     }
 
+    /** Invitee side of a new link: back this dimension's layer up beside its file, then clear it for the inviter's. */
+    // ponytail: Buildprint keeps the old cells outside ghost mode; it has no clear call
+    static void adoptPeer(Minecraft mc, String peer) {
+        if (mc.level == null) return;
+        ensureLoaded(mc);
+        if (bySection.isEmpty()) return;
+        save();
+        Path file = DIR.resolve(loadedKey + ".ghost");
+        try {
+            Files.copy(file, DIR.resolve(loadedKey + ".ghost.before-link"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            Ghostwright.LOG.warn("Could not back up {}; keeping it and merging instead", file, e);
+            return;
+        }
+        AxiomBridge.clearGhostHistory();
+        LocalHistory.clear();
+        clearCurrentWorld(mc);
+        Link.say(Component.literal("Using " + peer + "'s ghost blocks; yours are saved in " + loadedKey + ".ghost.before-link"));
+    }
+
     /** Forget every ghost edit recorded for the current world+dimension (config screen button). */
     static void clearCurrentWorld(Minecraft mc) {
         ClientLevel level = mc.level;
