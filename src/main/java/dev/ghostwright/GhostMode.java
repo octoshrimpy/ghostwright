@@ -15,6 +15,7 @@ import net.minecraft.network.protocol.configuration.ServerboundSelectKnownPacks;
 import net.minecraft.network.protocol.cookie.ServerboundCookieResponsePacket;
 import net.minecraft.network.protocol.game.*;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
@@ -50,6 +51,8 @@ public final class GhostMode {
     private static Vec3 savedPos;
     private static float savedYRot, savedXRot;
     private static ResourceKey<Level> savedDim;
+    /** Seat the server still has us on (the dismount packet is firewalled); remounted locally on exit. */
+    private static Entity vehicle;
     /** Server packets held back while active (auto-exit off for them); replayed in order on exit, latest per type. */
     private static final LinkedHashMap<Class<?>, Packet<ClientGamePacketListener>> deferred = new LinkedHashMap<>();
 
@@ -92,7 +95,10 @@ public final class GhostMode {
         savedSlot = inv.getSelectedSlot();
         savedCarried = p.containerMenu.getCarried().copy();
         capture(mc, p);
+        Entity seat = p.getVehicle();
         if (Config.INSTANCE.showParkedBody) body = ParkedBody.spawn(mc.level, p, p); // before the swap: real gear
+        unseat(p);
+        if (body != null && seat != null) body.startRiding(seat, true, false); // body keeps the seat
         GhostInventory.applyTo(mc, p);
         applyCreative(mc, p);
         AxiomBridge.grant();
@@ -146,11 +152,15 @@ public final class GhostMode {
                 p.resetFallDistance();
                 p.setOldPosAndRot();
             }
+            // Server-side we never left the seat: sit back down whatever restorePosition says.
+            // ponytail: a server-side dismount during ghost mode isn't tracked; only a removed seat is
+            if (vehicle != null && !vehicle.isRemoved() && vehicle.level() == p.level()) p.startRiding(vehicle, true, false);
             p.sendOverlayMessage(Component.translatable(messageKey, args));
         }
         AxiomBridge.restoreHistory();
         AxiomBridge.revoke();
         LocalHistory.clear();
+        vehicle = null;
         savedInv = null;
         savedCarried = ItemStack.EMPTY;
         active = false; // firewall down last
@@ -174,6 +184,13 @@ public final class GhostMode {
         return true;
     }
 
+    /** Local-only dismount: the shift/input packets that would ask the server are dropped by the firewall. */
+    private static void unseat(LocalPlayer p) {
+        if (!p.isPassenger()) return;
+        vehicle = p.getVehicle();
+        p.removeVehicle();
+    }
+
     private static void removeBody() {
         if (body != null) body.remove();
         body = null;
@@ -190,6 +207,7 @@ public final class GhostMode {
         AxiomBridge.restoreHistory();
         AxiomBridge.revoke();
         LocalHistory.clear();
+        vehicle = null;
         savedInv = null;
         savedCarried = ItemStack.EMPTY;
         deferred.clear();
@@ -249,6 +267,7 @@ public final class GhostMode {
         Minecraft mc = Minecraft.getInstance();
         if (!active || mc.player == null || mc.gameMode == null || mc.level == null) return;
         GhostLayer.dropStash();
+        vehicle = null; // respawn dismounts
         capture(mc, mc.player);
         ParkedBody old = body;
         removeBody();
@@ -265,6 +284,7 @@ public final class GhostMode {
         if (mc.player == null || mc.level == null) drop();
         else if (Config.INSTANCE.exitOnDeath && !mc.player.isAlive()) exit(mc, "ghostwright.aborted", "death");
         else if (mc.level.dimension() != savedDim) exit(mc, "ghostwright.aborted", "dimension change");
+        else unseat(mc.player); // a passengers packet from the server can seat us again
 
     }
 
