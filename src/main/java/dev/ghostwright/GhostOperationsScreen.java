@@ -117,6 +117,7 @@ public final class GhostOperationsScreen extends Screen {
                 rebuildWidgets();
             }));
         updateNearby();
+        button(tr("coop"), left, height - 28, Math.min(100, panelWidth / 2 - 80), () -> minecraft.setScreenAndShow(new CoopScreen(this)));
         button(Component.translatable("gui.done"), width / 2 - 75, height - 28, 150, this::onClose);
     }
 

@@ -17,6 +17,12 @@
 
   "ghostwright.config.title": "Ghostwright",
   "ghostwright.config.keybind": "Toggle ghost: G by default (configurable in Options > Controls > Key Binds). N opens operations only while ghosting; outside ghost mode N remains Axiom's key. The outside preview toggle is unbound by default; configure it in Controls.",
+  "ghostwright.operations.coop": "Co-op",
+  "ghostwright.coop.title": "Ghost co-op",
+  "ghostwright.coop.hint": "Click a player to invite them. They accept from chat.",
+  "ghostwright.coop.linked": "Linked: %s",
+  "ghostwright.coop.leave": "Leave all",
+  "ghostwright.coop.none": "No other players online.",
   "ghostwright.operations.title": "Ghostwright operations",
   "ghostwright.operations.convert": "Convert Axiom placement to ghost blocks",
   "ghostwright.operations.convert.desc": "Pastes the Axiom schematic/clipboard placement you are positioning into the ghost layer, so it shows outside ghost mode.",

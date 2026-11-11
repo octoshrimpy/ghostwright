@@ -88,7 +88,7 @@ final class Link {
         return "?";
     }
 
-    private static void invite(String peer) {
+    static void invite(String peer) {
         int token = RNG.nextInt();
         DatagramSocket s = open();
         InetSocketAddress mine = s == null ? null : stun(s);

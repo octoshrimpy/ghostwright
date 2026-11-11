@@ -53,6 +53,8 @@ final class Session {
         for (Session s : ALL) s.enqueue(pos, id);
     }
 
+    String name() { return name; }
+
     static void closeAll() { for (Session s : ALL) s.open = false; }
 
     /** Send our whole layer so both sides start from the union of their edits. */
