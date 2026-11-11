@@ -12,6 +12,8 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
+import net.minecraft.client.player.LocalPlayer;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
@@ -27,6 +29,17 @@ abstract class ClientLevelMixin {
         if (blockStatePredictionHandler.isPredicting())
             cir.setReturnValue(GhostLayer.predicted((ClientLevel) (Object) this, pos.immutable(), state));
         if (!cir.isCancelled()) GhostLayer.diagOverwrite((ClientLevel) (Object) this, pos, state, flags);
+    }
+
+    /**
+     * Our local ghost writes happen inside vanilla's prediction window, which would remember the real block as
+     * "server state" for rollback. No ack ever comes (the packet is firewalled), so anything that ends predictions
+     * later (Buildprint's PendingBlocks.expireStale) would overwrite the ghost block. Don't record them.
+     */
+    @Redirect(method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z",
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/client/multiplayer/prediction/BlockStatePredictionHandler;retainKnownServerState(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/client/player/LocalPlayer;)V"))
+    private void ghostwright$noRetain(BlockStatePredictionHandler handler, BlockPos pos, BlockState old, LocalPlayer player) {
+        if (!GhostLayer.applyingLocalState()) handler.retainKnownServerState(pos, old, player);
     }
 
     @Inject(method = "sendBlockUpdated", at = @At("HEAD"))
