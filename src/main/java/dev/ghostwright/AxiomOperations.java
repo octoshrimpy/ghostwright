@@ -61,11 +61,14 @@ public final class AxiomOperations {
     }
 
     /** The history push applies the ghost state. */
-    static void pushBlock(BlockPos pos, BlockState before, BlockState state, String description) {
+    static void pushBlocks(List<BlockPos> at, List<BlockState> before, List<BlockState> after, String description) {
         BlockBuffer forwards = new BlockBuffer(), backwards = new BlockBuffer();
-        forwards.set(pos.getX(), pos.getY(), pos.getZ(), state);
-        backwards.set(pos.getX(), pos.getY(), pos.getZ(), before);
-        Dispatcher.push(new HistoryEntry<BlockOrBiomeBuffer>(forwards, backwards, pos.immutable(),
+        for (int i = 0; i < at.size(); i++) {
+            BlockPos pos = at.get(i);
+            forwards.set(pos.getX(), pos.getY(), pos.getZ(), after.get(i));
+            backwards.set(pos.getX(), pos.getY(), pos.getZ(), before.get(i));
+        }
+        Dispatcher.push(new HistoryEntry<BlockOrBiomeBuffer>(forwards, backwards, at.getFirst().immutable(),
             description, 0, HistoryEntry.MODIFIER_CAN_BE_UNDONE_INGAME, null));
     }
 

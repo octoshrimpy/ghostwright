@@ -13,6 +13,8 @@ import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.core.Direction;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.CollisionGetter;
 import net.minecraft.client.Minecraft;
@@ -63,9 +65,33 @@ public final class GhostLayer {
         BlockState before = level.getBlockState(pos);
         if (before == state) return false;
         String description = Component.translatable(state.isAir() ? "ghostwright.history.break" : "ghostwright.history.place").getString();
-        if (GhostOperations.AXIOM) AxiomOperations.pushBlock(pos, before, state, description);
-        else LocalHistory.push(description, () -> setBlock(pos, before), () -> setBlock(pos, state));
+        ArrayList<BlockPos> at = new ArrayList<>(List.of(pos));
+        ArrayList<BlockState> was = new ArrayList<>(List.of(before)), now = new ArrayList<>(List.of(state));
+        reshapeNeighbours(level, pos, state, at, was, now);
+        if (GhostOperations.AXIOM) AxiomOperations.pushBlocks(at, was, now, description);
+        else LocalHistory.push(description, () -> setBlocks(at, was), () -> setBlocks(at, now));
         return true;
+    }
+
+    /**
+     * Vanilla's neighbour shape updates, which the cancelled prediction skipped: the other door half, pane and
+     * fence connections. Recorded in the same history entry so undo reverts them together.
+     */
+    // ponytail: one level deep and reads the old block at pos for face checks; walls next to a new full block may not connect
+    static void reshapeNeighbours(ClientLevel level, BlockPos pos, BlockState state,
+                                  List<BlockPos> at, List<BlockState> was, List<BlockState> now) {
+        for (Direction d : Direction.values()) {
+            BlockPos n = pos.relative(d);
+            if (!level.hasChunkAt(n) || level.isOutsideBuildHeight(n)) continue;
+            BlockState old = level.getBlockState(n);
+            BlockState shaped = old.updateShape(level, level, n, d.getOpposite(), pos, state, level.getRandom());
+            if (shaped == old) continue;
+            at.add(n); was.add(old); now.add(shaped);
+        }
+    }
+
+    private static void setBlocks(List<BlockPos> at, List<BlockState> states) {
+        for (int i = 0; i < at.size(); i++) setBlock(at.get(i), states.get(i));
     }
 
     /** One ghost edit outside Axiom's buffers. */
