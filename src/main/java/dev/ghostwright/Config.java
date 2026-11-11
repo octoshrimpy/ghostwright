@@ -43,6 +43,8 @@ public final class Config {
     public boolean keepGhostInventory = true;
     // Co-op (chat rendezvous): %s = player, %s = payload
     public String whisperCommand = "msg %s %s";
+    // UDP port for links, 0 = random. Set it and forward it on your router when /ghostwright nat says punching can't work.
+    public int linkPort = 0;
     // Buildprint
     public String blueprintName = "Ghostwright";
     // Ghost blocks in the real world

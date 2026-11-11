@@ -341,7 +341,9 @@ final class Link {
     // ---- UDP: STUN + punch ----
 
     private static DatagramSocket open() {
-        try { return new DatagramSocket(); } catch (IOException e) { say(Component.literal("Can't open UDP socket: " + e.getMessage())); return null; }
+        int port = Config.INSTANCE.linkPort;
+        try { return new DatagramSocket(port > 0 && port < 65536 ? port : 0); }
+        catch (IOException e) { say(Component.literal("Can't open UDP port " + port + " (one link at a time on a fixed port): " + e.getMessage())); return null; }
     }
 
     /** Opens a socket and runs STUN off the main thread, then resumes on it. */
