@@ -439,8 +439,9 @@ final class Link {
     }
 
     /** Both sides call this at about the same time: ping the peer, answer theirs; the first pong becomes a Session. */
-    private static void punch(DatagramSocket s, int token, List<InetSocketAddress> peers, String name) {
+    private static void punch(DatagramSocket s, int token, List<InetSocketAddress> candidates, String name) {
         links.add(s);
+        ArrayList<InetSocketAddress> peers = new ArrayList<>(candidates); // punch thread only
         Thread t = new Thread(() -> {
             try {
                 long end = System.nanoTime() + 15_000_000_000L;
@@ -458,7 +459,12 @@ final class Link {
                         if (p.getLength() < 17 || b.getInt() != Session.MAGIC || b.getInt() != token) continue;
                         char type = (char) b.get();
                         long sent = b.getLong();
-                        if (type == 'P') send(s, (InetSocketAddress) p.getSocketAddress(), 'R', token, sent);
+                        if (type == 'P') {
+                            // A symmetric NAT's ping comes from a port STUN never saw: ping that address from now on too.
+                            InetSocketAddress from = (InetSocketAddress) p.getSocketAddress();
+                            if (!peers.contains(from)) peers.add(from);
+                            send(s, from, 'R', token, sent);
+                        }
                         else {
                             say(Component.literal("Direct link to " + name + " is up (" + (System.nanoTime() - sent) / 1_000_000 + " ms). Syncing ghost blocks."));
                             new Session(s, (InetSocketAddress) p.getSocketAddress(), token, name).run(); // keeps the socket until the link closes
