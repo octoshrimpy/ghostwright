@@ -27,6 +27,8 @@ import net.minecraft.network.chat.Component;
 
 /** JSON config (config/ghostwright.json) plus the YACL screen ModMenu opens. */
 public final class Config implements ModMenuApi {
+    // Writes config/ghostwright/diag.log (capped at 256 KB) when something overwrites a ghost block
+    public boolean diagnostics = true;
     // Safety
     public boolean strictPayloadFirewall = true;
     // Auto-exit

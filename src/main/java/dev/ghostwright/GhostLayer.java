@@ -236,6 +236,17 @@ public final class GhostLayer {
         return applyingLocalState;
     }
 
+    /** Diagnostics: a non-ghost write is changing a position we hold a ghost block at. */
+    public static void diagOverwrite(ClientLevel level, BlockPos pos, BlockState state, int flags) {
+        if (level != stashLevel || applyingLocalState) return;
+        long packed = pos.asLong();
+        if (!stash.containsKey(packed)) return;
+        Long2ObjectOpenHashMap<BlockState> cells = bySection.get(SectionPos.blockToSection(packed));
+        BlockState ghost = cells == null ? null : cells.get(packed);
+        if (ghost == null || ghost == state) return;
+        Diag.log("ghost block overwritten at " + pos.toShortString() + ": ghost=" + ghost + " new=" + state + " flags=" + flags, new Throwable());
+    }
+
     private static void stashReal(ClientLevel level, BlockPos pos, long packed) {
         if (stash.containsKey(packed)) return; // already holding the server's block
         stash.put(packed, level.getBlockState(pos));

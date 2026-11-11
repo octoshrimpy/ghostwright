@@ -23,8 +23,10 @@ abstract class ClientLevelMixin {
     /** Client-predicted place/break in ghost mode: its packet is firewalled, so record it as a ghost edit. */
     @Inject(method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z", at = @At("HEAD"), cancellable = true)
     private void ghostwright$predicted(BlockPos pos, BlockState state, int flags, int maxUpdates, CallbackInfoReturnable<Boolean> cir) {
-        if (GhostMode.active() && !GhostLayer.applyingLocalState() && blockStatePredictionHandler.isPredicting())
+        if (!GhostMode.active() || GhostLayer.applyingLocalState()) return;
+        if (blockStatePredictionHandler.isPredicting())
             cir.setReturnValue(GhostLayer.predicted((ClientLevel) (Object) this, pos.immutable(), state));
+        if (!cir.isCancelled()) GhostLayer.diagOverwrite((ClientLevel) (Object) this, pos, state, flags);
     }
 
     @Inject(method = "sendBlockUpdated", at = @At("HEAD"))
