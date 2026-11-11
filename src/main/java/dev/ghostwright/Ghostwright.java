@@ -1,7 +1,6 @@
 package dev.ghostwright;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import com.moulberry.axiom.editor.EditorUI;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
@@ -31,7 +30,7 @@ public final class Ghostwright implements ClientModInitializer {
     static boolean openOperations() {
         Minecraft mc = Minecraft.getInstance();
         if (!GhostMode.active() || mc.player == null || mc.level == null || mc.gui.screen() != null) return false;
-        if (EditorUI.isEnabled() && EditorUI.getIO().getWantTextInput()) return false;
+        if (GhostOperations.AXIOM && AxiomOperations.typing()) return false;
         AxiomBridge.closeEditor();
         mc.setScreenAndShow(new GhostOperationsScreen());
         return true;

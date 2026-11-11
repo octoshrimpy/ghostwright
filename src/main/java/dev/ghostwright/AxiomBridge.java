@@ -27,6 +27,7 @@ public final class AxiomBridge {
     private static Method editorEnabled, editorDisable, sendPending;
 
     static void init() {
+        if (!GhostOperations.AXIOM) return; // every feature flag stays off
         List<String> missing = new ArrayList<>();
         Class<?> disp = cls("world_modification.Dispatcher", missing);
         Class<?> buf = cls("world_modification.HistoryBuffer", missing);

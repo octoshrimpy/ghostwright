@@ -52,7 +52,7 @@ public final class GhostOperationsScreen extends Screen {
         int labelEnd = Math.min(recent.size(), (page + 1) * rows);
         for (int i = page * rows; i < labelEnd; i++) {
             GhostOperations.Recent operation = recent.get(i);
-            rowLabels.add(font.plainSubstrByWidth((operation.index() + 1) + ". " + operation.entry().description(),
+            rowLabels.add(font.plainSubstrByWidth((operation.index() + 1) + ". " + operation.description(),
                 panelWidth - 198));
         }
         int topWidth = (panelWidth - 8) / 3;
@@ -71,7 +71,7 @@ public final class GhostOperationsScreen extends Screen {
                 minecraft.setScreenAndShow(null);
                 GhostOperations.openEditor();
             }
-        });
+        }).active = GhostOperations.AXIOM;
 
         Button convert = button(tr("convert"), left, 56, panelWidth, () -> {
             GhostOperations.convert();
@@ -92,9 +92,9 @@ public final class GhostOperationsScreen extends Screen {
                 }
             });
             edit.active = applied && GhostOperations.canEdit(operation);
-            edit.setTooltip(Tooltip.create(tr("edit.desc", operation.entry().description())));
+            edit.setTooltip(Tooltip.create(tr("edit.desc", operation.description())));
             Button undoFrom = button(tr("undo_from"), left + panelWidth - 122, y, 122,
-                () -> confirm(tr("undo_from.confirm"), tr("undo_from.confirm.desc", operation.entry().description()),
+                () -> confirm(tr("undo_from.confirm"), tr("undo_from.confirm.desc", operation.description()),
                     () -> {
                         GhostOperations.Recent current = find(operation);
                         if (current != null) {

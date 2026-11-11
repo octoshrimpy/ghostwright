@@ -7,6 +7,7 @@ import com.moulberry.axiom.world_modification.ChunkDataConsumer;
 import com.moulberry.axiom.world_modification.Dispatcher;
 import com.moulberry.axiom.world_modification.EntityDataConsumer;
 import dev.ghostwright.AxiomBridge;
+import dev.ghostwright.AxiomOperations;
 import dev.ghostwright.GhostLayer;
 import dev.ghostwright.GhostMode;
 import dev.ghostwright.LocalChunkData;
@@ -29,8 +30,8 @@ abstract class DispatcherMixin {
     /** Ghost metadata changes share Axiom's isolated undo stack, but never go through its world-write path. */
     @Inject(method = "apply(Lcom/moulberry/axiom/world_modification/BlockOrBiomeBuffer;Z)V", at = @At("HEAD"), cancellable = true, require = 0)
     private static void ghostwright$change(BlockOrBiomeBuffer buffer, boolean select, CallbackInfo ci) {
-        if (GhostMode.active() && buffer instanceof GhostLayer.Change change) {
-            GhostLayer.applyChange(change);
+        if (GhostMode.active() && buffer instanceof AxiomOperations.Change change) {
+            GhostLayer.applyChange(change.snapshot(), change.discard());
             ci.cancel();
         }
     }
@@ -39,7 +40,7 @@ abstract class DispatcherMixin {
     private static void ghostwright$blocks(BlockBuffer buffer, boolean flag, CallbackInfo ci) {
         if (!GhostMode.active()) return;
         ci.cancel();
-        GhostLayer.redirect(buffer);
+        AxiomOperations.redirect(buffer);
     }
 
     /**

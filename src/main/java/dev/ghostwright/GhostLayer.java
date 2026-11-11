@@ -4,10 +4,6 @@ import com.buildprint.api.BuildprintBlueprints;
 import net.fabricmc.loader.api.FabricLoader;
 import com.buildprint.schematic.LoadedSchematic;
 import com.buildprint.schematic.SchematicManager;
-import com.moulberry.axiom.world_modification.BlockBuffer;
-import com.moulberry.axiom.world_modification.BlockOrBiomeBuffer;
-import com.moulberry.axiom.world_modification.Dispatcher;
-import com.moulberry.axiom.world_modification.HistoryEntry;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -37,7 +33,7 @@ import net.minecraft.world.level.block.state.BlockState;
  * local blocks with the server's real block parked in a stash, so Axiom reads ghost blocks exactly like real ones.
  * Outside ghost mode, the layer is storage for the editing session and Buildprint's owner-filtered blueprint overlay
  * is the only visual representation, controlled by {@link Config#showGhostBlocks}.
- * Also turns Axiom block buffers into Buildprint blueprint writes.
+ * Axiom and Buildprint are both optional: without Buildprint nothing shows outside ghost mode.
  */
 public final class GhostLayer {
     private static final String OWNER = "ghostwright";
@@ -50,42 +46,14 @@ public final class GhostLayer {
     private static boolean unsaved;
     private static int saveTimer;
 
-    private static boolean axiomBroken, buildprintBroken;
-
-    /**
-     * Called from the Dispatcher mixin instead of letting Axiom touch the world. The edit is already cancelled, so
-     * if BlockBuffer's API changed (LinkageError) the edit is dropped with a warning; nothing reaches the world.
-     */
-    public static void redirect(BlockBuffer buffer) {
-        try {
-            redirect0(buffer);
-        } catch (LinkageError e) {
-            if (!axiomBroken) Ghostwright.LOG.warn("Axiom BlockBuffer API changed; ghost edits are dropped", e);
-            axiomBroken = true;
-            var p = Minecraft.getInstance().player;
-            if (p != null) p.sendOverlayMessage(Component.translatable("ghostwright.axiom_incompatible"));
-        }
-    }
-
-    private static void redirect0(BlockBuffer buffer) {
-        Minecraft mc = Minecraft.getInstance();
-        ClientLevel level = mc.level;
-        if (level == null) return;
-        ensureLoaded(mc);
-        IntArrayList xyz = new IntArrayList();
-        ArrayList<String> states = new ArrayList<>();
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        buffer.forEach((x, y, z, state) -> {
-            if (state == BlockBuffer.EMPTY_STATE) return;
-            xyz.add(x); xyz.add(y); xyz.add(z);
-            states.add(edit(level, BlockPos.asLong(x, y, z), pos.set(x, y, z), state));
-        });
-        blueprint(mc, xyz.toIntArray(), states.toArray(String[]::new));
-    }
+    /** Starts true when Buildprint isn't installed, which turns every call into it off. */
+    private static boolean buildprintBroken = GhostLayer.class.getClassLoader()
+        .getResource("com/buildprint/api/BuildprintBlueprints.class") == null;
 
     /**
      * Vanilla placing/breaking and Axiom's single-block capabilities predict a change into the client level.
      * The caller cancels that mutation after this method returns true; the history push applies the ghost state.
+     * Without Axiom, {@link LocalHistory} takes its place.
      */
     public static boolean predicted(ClientLevel level, BlockPos pos, BlockState state) {
         if (!GhostMode.active() || level == null || Minecraft.getInstance().level != level
@@ -93,13 +61,22 @@ public final class GhostLayer {
         ensureLoaded(Minecraft.getInstance());
         BlockState before = level.getBlockState(pos);
         if (before == state) return false;
-        BlockBuffer forwards = new BlockBuffer(), backwards = new BlockBuffer();
-        forwards.set(pos.getX(), pos.getY(), pos.getZ(), state);
-        backwards.set(pos.getX(), pos.getY(), pos.getZ(), before);
-        String key = state.isAir() ? "ghostwright.history.break" : "ghostwright.history.place";
-        Dispatcher.push(new HistoryEntry<BlockOrBiomeBuffer>(forwards, backwards, pos.immutable(),
-            Component.translatable(key).getString(), 0, HistoryEntry.MODIFIER_CAN_BE_UNDONE_INGAME, null));
+        String description = Component.translatable(state.isAir() ? "ghostwright.history.break" : "ghostwright.history.place").getString();
+        if (GhostOperations.AXIOM) AxiomOperations.pushBlock(pos, before, state, description);
+        else LocalHistory.push(description, () -> setBlock(pos, before), () -> setBlock(pos, state));
         return true;
+    }
+
+    /** One ghost edit outside Axiom's buffers. */
+    private static void setBlock(BlockPos pos, BlockState state) {
+        Minecraft mc = Minecraft.getInstance();
+        ClientLevel level = mc.level;
+        if (!GhostMode.active() || level == null) return;
+        String previousKey = loadedKey;
+        ensureLoaded(mc);
+        if (previousKey != null && !previousKey.equals(loadedKey)) return;
+        String written = edit(level, pos.asLong(), pos, state);
+        blueprint(mc, new int[]{pos.getX(), pos.getY(), pos.getZ()}, new String[]{written});
     }
 
     public static Long2ObjectOpenHashMap<BlockState> nearbyChanges(net.minecraft.world.phys.Vec3 center, int radius) {
@@ -145,24 +122,22 @@ public final class GhostLayer {
         ensureLoaded(mc);
         Long2ObjectOpenHashMap<BlockState> snapshot = nearbyChanges(center, radius);
         if (snapshot.isEmpty()) return 0;
-        Dispatcher.push(new HistoryEntry<BlockOrBiomeBuffer>(new Change(snapshot, true), new Change(snapshot, false),
-            BlockPos.containing(center), Component.translatable("ghostwright.history.discard", snapshot.size()).getString(),
-            snapshot.size() * 24, HistoryEntry.MODIFIER_CAN_BE_UNDONE_INGAME, null));
+        String description = Component.translatable("ghostwright.history.discard", snapshot.size()).getString();
+        if (GhostOperations.AXIOM) AxiomOperations.pushDiscard(snapshot, BlockPos.containing(center), description);
+        else LocalHistory.push(description, () -> applyChange(snapshot, false), () -> applyChange(snapshot, true));
         return snapshot.size();
     }
 
-    public static record Change(Long2ObjectOpenHashMap<BlockState> snapshot, boolean discard) implements BlockOrBiomeBuffer {}
-
-    public static void applyChange(Change change) {
+    public static void applyChange(Long2ObjectOpenHashMap<BlockState> snapshot, boolean discard) {
         if (!GhostMode.active()) return;
         Minecraft mc = Minecraft.getInstance(); ClientLevel level = mc.level;
         if (level == null) return;
         String previousKey = loadedKey;
         ensureLoaded(mc);
         if (previousKey != null && !previousKey.equals(loadedKey)) return;
-        for (var it = change.snapshot().long2ObjectEntrySet().fastIterator(); it.hasNext();) {
+        for (var it = snapshot.long2ObjectEntrySet().fastIterator(); it.hasNext();) {
             var e = it.next(); long packed = e.getLongKey(); long section = SectionPos.blockToSection(packed);
-            if (change.discard()) {
+            if (discard) {
                 Long2ObjectOpenHashMap<BlockState> cells = bySection.get(section);
                 if (cells != null && cells.remove(packed) != null) {
                     if (cells.isEmpty()) bySection.remove(section); changed(section);
@@ -175,17 +150,17 @@ public final class GhostLayer {
                 Session.broadcast(packed, e.getValue());
             }
         }
-        int[] xyz = new int[change.snapshot().size() * 3]; String[] states = new String[change.snapshot().size()]; int i = 0;
-        for (var it = change.snapshot().long2ObjectEntrySet().fastIterator(); it.hasNext();) {
+        int[] xyz = new int[snapshot.size() * 3]; String[] states = new String[snapshot.size()]; int i = 0;
+        for (var it = snapshot.long2ObjectEntrySet().fastIterator(); it.hasNext();) {
             var e = it.next(); long packed = e.getLongKey();
             xyz[i * 3] = BlockPos.getX(packed); xyz[i * 3 + 1] = BlockPos.getY(packed); xyz[i * 3 + 2] = BlockPos.getZ(packed);
-            states[i++] = change.discard() ? AIR : (e.getValue().isAir() ? AIR : BlockStateParser.serialize(e.getValue()));
+            states[i++] = discard ? AIR : (e.getValue().isAir() ? AIR : BlockStateParser.serialize(e.getValue()));
         }
         blueprint(mc, xyz, states);
     }
 
-    /** Record an Axiom buffer edit and return its blueprint state. */
-    private static String edit(ClientLevel level, long packed, BlockPos pos, BlockState state) {
+    /** Record an edit and return its blueprint state. */
+    static String edit(ClientLevel level, long packed, BlockPos pos, BlockState state) {
         BlockState real = realState(level, pos, packed);
         long section = SectionPos.blockToSection(packed);
         if (state == real) {
@@ -238,7 +213,7 @@ public final class GhostLayer {
         blueprint(mc, xyz.toIntArray(), out.toArray(String[]::new));
     }
 
-    private static void blueprint(Minecraft mc, int[] xyz, String[] states) {
+    static void blueprint(Minecraft mc, int[] xyz, String[] states) {
         if (states.length == 0 || buildprintBroken) return;
         try {
             String[] prev = BuildprintBlueprints.set(OWNER, Config.INSTANCE.blueprintName(), xyz, states);
@@ -435,6 +410,7 @@ public final class GhostLayer {
         String key = worldKey(mc);
         if (key == null || key.equals(loadedKey)) return;
         AxiomBridge.clearGhostHistory();
+        LocalHistory.clear();
         unload();
         loadedKey = key;
         Path file = DIR.resolve(key + ".ghost");

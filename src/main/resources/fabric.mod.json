@@ -3,7 +3,7 @@
   "id": "ghostwright",
   "version": "${version}",
   "name": "Ghostwright",
-  "description": "Client-only fake creative: Axiom edits go into a Buildprint blueprint instead of the world.",
+  "description": "Client-only fake creative: edits go into a local ghost layer instead of the world. Works with Axiom and Buildprint if installed.",
   "authors": ["octoshrimpy"],
   "license": "All-Rights-Reserved",
   "icon": "assets/ghostwright/icon.png",
@@ -18,11 +18,11 @@
     "minecraft": "~26.3",
     "java": ">=25",
     "fabric-api": "*",
-    "axiom": "*",
-    "buildprint": "*",
     "yet_another_config_lib_v3": "*"
   },
   "suggests": {
+    "axiom": "*",
+    "buildprint": "*",
     "modmenu": "*"
   }
 }

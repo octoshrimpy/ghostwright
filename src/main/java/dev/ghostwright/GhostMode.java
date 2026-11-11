@@ -76,12 +76,12 @@ public final class GhostMode {
     private static void enter(Minecraft mc) {
         LocalPlayer p = mc.player;
         if (p == null || mc.gameMode == null || mc.level == null || !p.isAlive()) return;
-        if (!AxiomBridge.historyAvailable()) {
+        if (GhostOperations.AXIOM && !AxiomBridge.historyAvailable()) {
             p.sendSystemMessage(Component.translatable("ghostwright.refused"));
             return;
         }
         active = true; // firewall up before anything else changes
-        if (!AxiomBridge.stashHistory()) {
+        if (GhostOperations.AXIOM && !AxiomBridge.stashHistory()) {
             active = false;
             p.sendSystemMessage(Component.translatable("ghostwright.refused"));
             return;
@@ -150,6 +150,7 @@ public final class GhostMode {
         }
         AxiomBridge.restoreHistory();
         AxiomBridge.revoke();
+        LocalHistory.clear();
         savedInv = null;
         savedCarried = ItemStack.EMPTY;
         active = false; // firewall down last
@@ -188,6 +189,7 @@ public final class GhostMode {
         GhostLayer.dropStash();
         AxiomBridge.restoreHistory();
         AxiomBridge.revoke();
+        LocalHistory.clear();
         savedInv = null;
         savedCarried = ItemStack.EMPTY;
         deferred.clear();

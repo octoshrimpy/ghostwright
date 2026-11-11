@@ -52,6 +52,7 @@
   "ghostwright.config.strict.desc": "On: while in ghost mode only vanilla custom payloads reach the server. Off: other mods' payloads pass too (Axiom's never do). Gameplay packets are always blocked.",
   "ghostwright.config.history": "Axiom history isolation",
   "ghostwright.config.history.desc": "Always on, can't be turned off. Ghost edits use a throwaway in-memory undo history; your real Axiom history is parked and restored untouched on exit.",
+  "ghostwright.config.history.standalone": "Axiom isn't installed. Ghost edits use Ghostwright's own in-memory undo history.",
   "ghostwright.config.history.unavailable": "UNAVAILABLE: this Axiom version's internals changed, so ghost mode is refused. See the log for the missing members.",
 
   "ghostwright.config.autoexit": "Auto-exit",

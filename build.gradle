@@ -60,7 +60,16 @@ tasks.register('checkLink', JavaExec) {
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
 }
 
-check.dependsOn checkGhostPreview, checkGhostOperations, checkLink
+tasks.register('checkSoftDeps', JavaExec) {
+    dependsOn smokeClasses
+    classpath = sourceSets.smoke.runtimeClasspath.filter { f ->
+        !['axiom', 'buildprint', 'modmenu'].any { f.name.toLowerCase().contains(it) }
+    }
+    mainClass = 'dev.ghostwright.SoftDepsSmoke'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+}
+
+check.dependsOn checkGhostPreview, checkGhostOperations, checkLink, checkSoftDeps
 
 processResources {
     inputs.property 'version', project.version

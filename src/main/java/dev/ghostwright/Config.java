@@ -128,7 +128,7 @@ public final class Config {
                 .option(LabelOption.create(tr("keybind")))
                 .option(tick("strict", d.strictPayloadFirewall, () -> c.strictPayloadFirewall, v -> c.strictPayloadFirewall = v))
                 .option(Option.<Boolean>createBuilder().name(tr("history"))
-                    .description(OptionDescription.of(tr(AxiomBridge.historyAvailable() ? "history.desc" : "history.unavailable")))
+                    .description(OptionDescription.of(tr(!GhostOperations.AXIOM ? "history.standalone" : AxiomBridge.historyAvailable() ? "history.desc" : "history.unavailable")))
                     .binding(true, AxiomBridge::historyAvailable, v -> {})
                     .controller(TickBoxControllerBuilder::create)
                     .available(false)
