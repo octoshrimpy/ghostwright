@@ -8,13 +8,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
-import java.util.Optional;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.protocol.game.ServerboundEditBookPacket;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
@@ -69,6 +67,52 @@ final class GhostBook {
         return pages;
     }
 
+    /** Alt + open a Ghostwright book (ghost blocks shown, not in ghost mode): offer to import it into the active slot. */
+    static void offerImport(Minecraft mc, net.minecraft.client.gui.screens.Screen screen, int width) {
+        if (!(screen instanceof net.minecraft.client.gui.screens.inventory.BookViewScreen
+                || screen instanceof net.minecraft.client.gui.screens.inventory.BookEditScreen)) return;
+        if (mc.player == null || GhostMode.active() || !Config.INSTANCE.showGhostBlocks) return;
+        if (!com.mojang.blaze3d.platform.InputConstants.isKeyDown(com.mojang.blaze3d.platform.InputConstants.KEY_LALT)
+                && !com.mojang.blaze3d.platform.InputConstants.isKeyDown(com.mojang.blaze3d.platform.InputConstants.KEY_RALT)) return;
+        List<String> pages = pagesOf(mc.player.getMainHandItem());
+        if (pages == null || pages.isEmpty() || !pages.get(0).startsWith(HEADER)) return;
+        int slot = GhostLayer.slot();
+        net.fabricmc.fabric.api.client.screen.v1.Screens.getWidgets(screen).add(
+            net.minecraft.client.gui.components.Button.builder(tr("import_button", slot), b -> {
+                Component result = importBook(mc, slot);
+                mc.setScreenAndShow(null);
+                if (mc.player != null) mc.player.sendOverlayMessage(result);
+            }).bounds(width / 2 - 100, 4, 200, 20).build());
+    }
+
+    /** Held Ghostwright book (ghost blocks shown, not in ghost mode): the renderer draws its cells instead of the slot. */
+    static Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> preview;
+    private static Object previewOf; // book content component; immutable, so identity tells when it changed
+
+    static void tickPreview(Minecraft mc) {
+        Object content = null;
+        if (mc.player != null && !GhostMode.active() && Config.INSTANCE.showGhostBlocks) {
+            ItemStack held = mc.player.getMainHandItem();
+            content = held.is(Items.WRITTEN_BOOK) ? held.get(DataComponents.WRITTEN_BOOK_CONTENT)
+                : held.is(Items.WRITABLE_BOOK) ? held.get(DataComponents.WRITABLE_BOOK_CONTENT) : null;
+        }
+        if (content == previewOf) return;
+        previewOf = content;
+        Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> cells = null;
+        List<String> pages = content == null ? null : pagesOf(mc.player.getMainHandItem());
+        if (pages != null && !pages.isEmpty() && pages.get(0).startsWith(HEADER)) {
+            try {
+                cells = decode(pages);
+            } catch (IOException | RuntimeException e) {
+                Ghostwright.LOG.debug("Unreadable book preview", e);
+            }
+        }
+        if (cells == null && preview == null) return;
+        preview = cells;
+        DeletionRenderer.clear();
+        for (long section : (cells != null ? cells : GhostLayer.bySection).keySet()) DeletionRenderer.markDirty(section);
+    }
+
     private static Component tr(String key, Object... args) {
         return Component.translatable("ghostwright.book." + key, args);
     }
@@ -85,10 +129,26 @@ final class GhostBook {
         Component bad = precheck(mc, n);
         if (bad != null) return bad;
         if (!mc.player.getMainHandItem().is(Items.WRITABLE_BOOK)) return tr("no_writable_book");
+        try {
+            return send(mc, GhostLayer.slotCells(mc, n), n, mc.player.getInventory().getSelectedSlot());
+        } catch (IOException e) {
+            return tr("failed", e.getMessage());
+        }
+    }
+
+    /** From ghost mode: the selection (or the whole active slot if nothing is selected) into a real-inventory book. */
+    static Component exportSelection(Minecraft mc) {
+        if (mc.player == null || mc.level == null) return tr("no_player");
+        int slot = GhostMode.realBookSlot(mc.player);
+        if (slot < 0) return tr("no_real_book");
+        var cells = GhostSelection.size() == 0 ? GhostLayer.bySection : GhostSelection.subset(GhostLayer.bySection, GhostSelection.cells());
+        return send(mc, cells, GhostLayer.slot(), slot);
+    }
+
+    private static Component send(Minecraft mc, Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> cells, int n, int bookSlot) {
         List<String> pages;
         int count = 0;
         try {
-            var cells = GhostLayer.slotCells(mc, n);
             for (var section : cells.values()) count += section.size();
             if (count == 0) return tr("empty_slot", n);
             pages = encode(cells);
@@ -100,7 +160,7 @@ final class GhostBook {
         if (now - lastWriteMs < MIN_WRITE_INTERVAL_MS) return tr("too_fast");
         lastWriteMs = now;
         // Empty title: the server keeps a writable draft instead of signing it.
-        mc.getConnection().send(new ServerboundEditBookPacket(mc.player.getInventory().getSelectedSlot(), pages, Optional.empty()));
+        GhostMode.sendBook(mc, bookSlot, pages);
         return tr("exported", count, n, pages.size());
     }
 

@@ -1,6 +1,7 @@
 package dev.ghostwright.mixin;
 
 import dev.ghostwright.GhostMode;
+import dev.ghostwright.GhostWand;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.core.BlockPos;
@@ -13,6 +14,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /** Middle-click pick, client-only: vanilla asks the server (firewalled, and it would touch the real inventory). */
 @Mixin(MultiPlayerGameMode.class)
@@ -23,6 +25,7 @@ abstract class MultiPlayerGameModeMixin {
     private void ghostwright$pickBlock(BlockPos pos, boolean includeData, CallbackInfo ci) {
         if (!GhostMode.active()) return;
         ci.cancel();
+        if (dev.ghostwright.GhostWand.click(2)) return; // wand: extend the box instead of picking
         if (minecraft.level != null)
             ghostwright$give(minecraft.level.getBlockState(pos).getCloneItemStack(minecraft.level, pos, includeData));
     }
@@ -43,5 +46,16 @@ abstract class MultiPlayerGameModeMixin {
             if (Inventory.isHotbarSlot(slot)) inv.setSelectedSlot(slot);
             else inv.pickSlot(slot);
         } else inv.addAndPickItem(stack);
+    }
+
+    // Wand never breaks: held attack (continueDestroyBlock) and Axiom's own breaking all funnel through these.
+    @Inject(method = {"startDestroyBlock", "continueDestroyBlock"}, at = @At("HEAD"), cancellable = true)
+    private void ghostwright$wandNoBreak(BlockPos pos, net.minecraft.core.Direction dir, CallbackInfoReturnable<Boolean> cir) {
+        if (GhostWand.held()) cir.setReturnValue(false);
+    }
+
+    @Inject(method = "destroyBlock", at = @At("HEAD"), cancellable = true)
+    private void ghostwright$wandNoDestroy(BlockPos pos, CallbackInfoReturnable<Boolean> cir) {
+        if (GhostWand.held()) cir.setReturnValue(false);
     }
 }

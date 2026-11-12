@@ -93,6 +93,7 @@ final class Link {
             .then(ClientCommands.literal("nat").executes(c -> { nat(); return 1; }))
             .then(book("export", GhostBook::export))
             .then(book("import", GhostBook::importBook)));
+
     }
 
     /** {@code /ghostwright <name> [slot]} for the book commands; the slot defaults to the active one. */

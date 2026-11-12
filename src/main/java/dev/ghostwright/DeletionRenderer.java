@@ -44,7 +44,6 @@ import net.minecraft.world.phys.AABB;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 import org.joml.Vector3f;
-import org.joml.Vector3fc;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 
 /**
@@ -55,7 +54,7 @@ import net.minecraft.client.resources.model.geometry.BakedQuad;
  */
 public final class DeletionRenderer {
     // Color is baked into vertices; read from Config at bake time (configChanged rebakes all, incl. on mode/H toggles).
-    private static int color;
+    static int color;
     private static final float PAD = 0.004f;    // keep lines off the block faces
     private static final int PLACED_ALPHA = 0x90 << 24;
     private static final int DELETED_ALPHA = 0x20 << 24;
@@ -100,6 +99,14 @@ public final class DeletionRenderer {
     private static int dirtyCount;
     private static long[] order = new long[64];
     private static final Matrix4f modelView = new Matrix4f();
+    /** debugFilledBox's VIEW_OFFSET_Z_LAYERING scales the model-view by this. Vanilla vertices are camera-relative so it scales about
+     *  the camera; ours are anchor-relative, so pre-scale the translation to keep the scale centred on the camera too. */
+    static final float LAYER_SCALE = 1 - 1 / 4096f;
+
+    static Matrix4f view(Matrix4f out, Matrix4f rot, float tx, float ty, float tz, boolean layered) {
+        float k = layered ? LAYER_SCALE : 1;
+        return out.set(rot).translate(tx * k, ty * k, tz * k);
+    }
     private static final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
     private static final ByteBufferBuilder[] bytes = new ByteBufferBuilder[3];
     private static ModelBlockRenderer blockRenderer;
@@ -108,20 +115,20 @@ public final class DeletionRenderer {
     private static BufferBuilder blockBuilder;
     private static int blockQuads;
     private static boolean inflate;               // ghost replaces a real block: push faces off it so they don't z-fight
-    private static final float INFLATE = 1.004f;
+    private static final float LIFT = 0.002f;    // blocks each face moves out along its own normal
     private static final BlockQuadOutput BLOCK_OUT = (x, y, z, quad, qi) -> {
         for (int i = 0; i < 4; i++) qi.setColor(i, qi.getColor(i) & 0xFFFFFF | PLACED_ALPHA);
         qi.setLightCoords(FULL_BRIGHT);
-        if (inflate) quad = new BakedQuad(grow(quad.position0()), grow(quad.position1()), grow(quad.position2()), grow(quad.position3()),
+        if (inflate) quad = new BakedQuad(lift(quad, 0), lift(quad, 1), lift(quad, 2), lift(quad, 3),
                 quad.packedUV0(), quad.packedUV1(), quad.packedUV2(), quad.packedUV3(), quad.direction(), quad.materialInfo());
         blockBuilder.putBlockBakedQuad(x, y, z, quad, qi);
         blockQuads++;
     };
     private static int anchorX, anchorY, anchorZ;
 
-    /** Scale a model-space vertex about the block center. */
-    static Vector3f grow(Vector3fc p) {
-        return new Vector3f(p).sub(0.5f, 0.5f, 0.5f).mul(INFLATE).add(0.5f, 0.5f, 0.5f);
+    /** Vertex i moved LIFT along the quad's face normal: a constant offset, independent of where the face sits. */
+    static Vector3f lift(BakedQuad q, int i) {
+        return new Vector3f(q.direction().getUnitVec3f()).mul(LIFT).add(q.position(i));
     }
 
     static void markDirty(long section) {
@@ -227,13 +234,15 @@ public final class DeletionRenderer {
         for (int k = 0; k < n; k++) for (int l : list.get((int) (order[k] & 0xFFFFFF)).indexCount) maxIndex = Math.max(maxIndex, l);
         GpuBuffer index = seq.getBuffer(maxIndex);
 
-        modelView.set(cam.viewRotationMatrix).translate((float) (anchorX - px), (float) (anchorY - py), (float) (anchorZ - pz));
+        float tx = (float) (anchorX - px), ty = (float) (anchorY - py), tz = (float) (anchorZ - pz);
         Matrix4fStack stack = RenderSystem.getModelViewStack();
         stack.pushMatrix();
         try {
-            stack.set(modelView);
+            stack.set(view(modelView, cam.viewRotationMatrix, tx, ty, tz, true));
+            PreparedRenderType boxes = RenderTypes.debugFilledBox().prepare();
+            stack.set(view(modelView, cam.viewRotationMatrix, tx, ty, tz, false));
             // Sections are drawn farthest-first so alpha blending composes back to front (order inside a section is unsorted).
-            PreparedRenderType[] prepared = {RenderTypes.debugFilledBox().prepare(), RenderTypes.translucentMovingBlock().prepare(),
+            PreparedRenderType[] prepared = {boxes, RenderTypes.translucentMovingBlock().prepare(),
                     RenderTypes.entityTranslucent(Sheets.ENDER_CHEST_LOCATION.atlasLocation()).prepare()};
             var target = Minecraft.getInstance().gameRenderer.mainRenderTarget();
             try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
@@ -287,7 +296,7 @@ public final class DeletionRenderer {
     /** @return false when the section has no ghost edits left and the mesh should be dropped. */
     private static boolean bake(ClientLevel level, Mesh m) {
         m.free();
-        Long2ObjectOpenHashMap<BlockState> cells = GhostLayer.bySection.get(m.section);
+        Long2ObjectOpenHashMap<BlockState> cells = (GhostBook.preview != null ? GhostBook.preview : GhostLayer.bySection).get(m.section);
         if (cells == null) return false;
         // Unloaded chunk: draw nothing for now; the chunk-load hook marks it dirty again.
         if (!level.hasChunk(SectionPos.x(m.section), SectionPos.z(m.section))) return true;
@@ -362,7 +371,7 @@ public final class DeletionRenderer {
         pose.popPose();
     }
 
-    private static void emitFilled(VertexConsumer c, float x0, float y0, float z0, float x1, float y1, float z1) {
+    static void emitFilled(VertexConsumer c, float x0, float y0, float z0, float x1, float y1, float z1) {
         quad(c, x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0);
         quad(c, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1);
         quad(c, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1);

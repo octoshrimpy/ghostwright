@@ -681,6 +681,7 @@ public final class GhostLayer {
     static boolean switchSlot(Minecraft mc, int target) {
         ensureLoaded(mc);
         if (target == slot || target < 1 || target > MAX_SLOT || mc.level == null || loadedKey == null || !Session.ALL.isEmpty()) return false;
+        GhostSelection.clear();
         String key = loadedKey;
         try {
             Files.createDirectories(DIR);

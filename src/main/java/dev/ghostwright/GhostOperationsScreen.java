@@ -16,18 +16,21 @@ import net.minecraft.world.phys.Vec3;
 /** Ghost-session history and undoable restoration of nearby draft changes. */
 public final class GhostOperationsScreen extends Screen {
     private static int lastRadius = 8;
+    private static final int GRAY = 0xFFAAAAAA;
     private static final int[] MINUTES = {5, 10, 15, 30, 60};
-    private static int lastTarget = 2, lastMinutes;
+    private static int lastMinutes;
     private final ClientLevel level;
     private final Vec3 center;
     private final ArrayList<String> rowLabels = new ArrayList<>();
     private List<GhostOperations.Recent> recent = List.of();
+    private int cells;
     private int radius = lastRadius;
-    private int page, rows = 1, left, panelWidth, historyPosition, nearby;
-    private Button discard, moveRange;
+    private int page, rows, left, panelWidth, historyPosition, nearby, historyY, pagerY;
+    private boolean showHistory, showPager;
+    private int recentHeaderY, areaHeaderY, selHeaderY;
 
     public GhostOperationsScreen() {
-        super(tr("title", GhostLayer.slot()));
+        super(tr("title"));
         Minecraft mc = Minecraft.getInstance();
         level = mc.level;
         center = mc.player == null ? Vec3.ZERO : mc.player.position();
@@ -45,117 +48,175 @@ public final class GhostOperationsScreen extends Screen {
     protected void init() {
         if (!valid()) return;
         recent = GhostOperations.recent();
+        cells = 0;
+        for (var c : GhostLayer.bySection.values()) cells += c.size();
         historyPosition = GhostOperations.position();
-        rows = Math.max(1, Math.min(5, (height - 300) / 24));
-        page = Math.clamp(page, 0, Math.max(0, (recent.size() - 1) / rows));
         panelWidth = Math.min(440, width - 24);
         left = (width - panelWidth) / 2;
-        rowLabels.clear();
-        int labelEnd = Math.min(recent.size(), (page + 1) * rows);
-        for (int i = page * rows; i < labelEnd; i++) {
-            GhostOperations.Recent operation = recent.get(i);
-            rowLabels.add(font.plainSubstrByWidth((operation.index() + 1) + ". " + operation.description(),
-                panelWidth - 198));
+        int half = (panelWidth - 4) / 2, third = (panelWidth - 8) / 3;
+        boolean linked = !Session.ALL.isEmpty();
+        int slot = GhostLayer.slot();
+
+        // header: slot switcher, arrows switch immediately
+        int sy = 20;
+        for (int dir : new int[] {-1, 1}) {
+            Button arrow = button(Component.literal(dir < 0 ? "<" : ">"), dir < 0 ? left : left + panelWidth - 20, sy, 20, () -> {
+                GhostLayer.switchSlot(minecraft, (slot - 1 + dir + GhostLayer.MAX_SLOT) % GhostLayer.MAX_SLOT + 1);
+                rebuildWidgets();
+            });
+            arrow.active = !linked;
+            if (linked) arrow.setTooltip(Tooltip.create(tr("slot.linked")));
         }
-        int topWidth = (panelWidth - 8) / 3;
-        Button undo = button(tr("undo"), left, 34, topWidth, () -> {
-            GhostOperations.undo();
-            rebuildWidgets();
-        });
-        undo.active = GhostOperations.canUndo();
-        Button redo = button(tr("redo"), left + topWidth + 4, 34, topWidth, () -> {
-            GhostOperations.redo();
-            rebuildWidgets();
-        });
-        redo.active = GhostOperations.canRedo();
-        button(tr("editor"), left + 2 * (topWidth + 4), 34, topWidth, () -> {
+
+        int y = 44;
+        button(tr("undo"), left, y, third, () -> { GhostOperations.undo(); rebuildWidgets(); }).active = GhostOperations.canUndo();
+        button(tr("redo"), left + third + 4, y, third, () -> { GhostOperations.redo(); rebuildWidgets(); }).active = GhostOperations.canRedo();
+        button(tr("editor"), left + 2 * (third + 4), y, third, () -> {
             if (valid()) {
                 minecraft.setScreenAndShow(null);
                 GhostOperations.openEditor();
             }
         }).active = GhostOperations.AXIOM;
-
-        Button convert = button(tr("convert"), left, 56, panelWidth, () -> {
-            GhostOperations.convert();
-            rebuildWidgets();
-        });
-        convert.active = GhostOperations.canConvert();
-        convert.setTooltip(Tooltip.create(tr("convert.desc")));
-
-        int end = Math.min(recent.size(), (page + 1) * rows);
-        for (int i = page * rows; i < end; i++) {
-            GhostOperations.Recent operation = recent.get(i);
-            int y = 100 + (i - page * rows) * 24;
-            boolean applied = operation.index() <= historyPosition;
-            Button edit = button(tr("edit"), left + panelWidth - 190, y, 64, () -> {
-                if (valid() && find(operation) != null) {
-                    minecraft.setScreenAndShow(null);
-                    GhostOperations.edit(operation);
-                }
-            });
-            edit.active = applied && GhostOperations.canEdit(operation);
-            edit.setTooltip(Tooltip.create(tr("edit.desc", operation.description())));
-            Button undoFrom = button(tr("undo_from"), left + panelWidth - 122, y, 122,
-                () -> confirm(tr("undo_from.confirm"), tr("undo_from.confirm.desc", operation.description()),
-                    () -> {
-                        GhostOperations.Recent current = find(operation);
-                        if (current != null) {
-                            GhostOperations.undoFrom(current.index());
-                            rebuildWidgets();
-                        }
-                    }));
-            undoFrom.active = applied;
+        y += 24;
+        if (GhostOperations.canConvert()) {
+            button(tr("convert"), left, y, panelWidth, () -> { GhostOperations.convert(); rebuildWidgets(); })
+                .setTooltip(Tooltip.create(tr("convert.desc")));
+            y += 24;
         }
-        int pageY = 100 + rows * 24 + 2;
-        button(Component.literal("<"), left, pageY, 30, () -> { page--; rebuildWidgets(); }).active = page > 0;
-        button(Component.literal(">"), left + panelWidth - 30, pageY, 30,
-            () -> { page++; rebuildWidgets(); }).active = end < recent.size();
 
-        int half = (panelWidth - 4) / 2;
-        if (lastTarget == GhostLayer.slot()) lastTarget = lastTarget % GhostLayer.MAX_SLOT + 1;
-        boolean linked = !Session.ALL.isEmpty();
-        Button target = button(tr("slot", lastTarget), left, height - 52, half, () -> {
-            lastTarget = lastTarget % GhostLayer.MAX_SLOT + 1;
-            if (lastTarget == GhostLayer.slot()) lastTarget = lastTarget % GhostLayer.MAX_SLOT + 1;
-            rebuildWidgets();
-        });
-        target.setTooltip(Tooltip.create(tr("slot.desc")));
-        Button switchTo = button(tr("switch", lastTarget), left + half + 4, height - 52, half, () -> {
-            if (GhostLayer.switchSlot(minecraft, lastTarget)) minecraft.player.sendOverlayMessage(tr("switch.done", GhostLayer.slot()));
-            else minecraft.player.sendOverlayMessage(tr("switch.linked"));
-            rebuildWidgets();
-        });
-        switchTo.active = !linked;
-        int minutes = MINUTES[lastMinutes];
-        button(tr("minutes", minutes), left, height - 76, half, () -> {
-            lastMinutes = (lastMinutes + 1) % MINUTES.length;
-            rebuildWidgets();
-        });
-        Button moveRecent = button(tr("move_recent", minutes, lastTarget), left + half + 4, height - 76, half, () -> {
-            int to = lastTarget;
-            int moved = GhostLayer.moveToSlot(minecraft, to, GhostLayer.changedSince(System.currentTimeMillis() - minutes * 60_000L));
-            GhostLayer.switchSlot(minecraft, to); // "...and going forward": new edits land in the target slot too
-            minecraft.player.sendOverlayMessage(tr("move.done", moved, to));
-            rebuildWidgets();
-        });
-        moveRecent.setTooltip(Tooltip.create(tr("move_recent.desc")));
-        moveRecent.active = !linked && !GhostLayer.changedSince(System.currentTimeMillis() - minutes * 60_000L).isEmpty();
-        moveRange = button(tr("move_range", lastTarget), left, height - 100, panelWidth, () -> {
-            int moved = GhostLayer.moveToSlot(minecraft, lastTarget, GhostLayer.nearbyChanges(center, radius));
-            minecraft.player.sendOverlayMessage(tr("move.done", moved, lastTarget));
-            rebuildWidgets();
-        });
-        moveRange.setTooltip(Tooltip.create(tr("move_range.desc")));
-        addRenderableWidget(new RadiusSlider(left, height - 148, panelWidth));
-        discard = button(tr("discard"), left, height - 124, panelWidth, () -> confirm(
+        // bottom stack, pinned above the footer
+        int footerY = height - 28, recentY = footerY - 24;
+        recentHeaderY = recentY - 12;
+        int areaButtonsY = recentHeaderY - 26, sliderY = areaButtonsY - 24;
+        areaHeaderY = sliderY - 12;
+        int selButtons2Y = areaHeaderY - 26, selButtons1Y = selButtons2Y - 24;
+        selHeaderY = selButtons1Y - 12;
+
+        // history fills what is left between the top controls and the Area header
+        historyY = y + 12;
+        int avail = selHeaderY - 6 - historyY;
+        rows = avail / 24;
+        showPager = recent.size() > rows;
+        if (showPager) rows = (avail - 24) / 24;
+        showHistory = rows >= 1;
+        if (showHistory) {
+            page = Math.clamp(page, 0, (recent.size() - 1) / rows);
+            int end = Math.min(recent.size(), (page + 1) * rows);
+            rowLabels.clear();
+            for (int i = page * rows; i < end; i++) {
+                GhostOperations.Recent operation = recent.get(i);
+                rowLabels.add(font.plainSubstrByWidth((operation.index() + 1) + ". " + operation.description(), panelWidth - 198));
+                int ry = historyY + (i - page * rows) * 24;
+                boolean applied = operation.index() <= historyPosition;
+                Button edit = button(tr("edit"), left + panelWidth - 190, ry, 64, () -> {
+                    if (valid() && find(operation) != null) {
+                        minecraft.setScreenAndShow(null);
+                        GhostOperations.edit(operation);
+                    }
+                });
+                edit.active = applied && GhostOperations.canEdit(operation);
+                edit.setTooltip(Tooltip.create(tr("edit.desc", operation.description())));
+                button(tr("undo_from"), left + panelWidth - 122, ry, 122,
+                    () -> confirm(tr("undo_from.confirm"), tr("undo_from.confirm.desc", operation.description()),
+                        () -> {
+                            GhostOperations.Recent current = find(operation);
+                            if (current != null) {
+                                GhostOperations.undoFrom(current.index());
+                                rebuildWidgets();
+                            }
+                        })).active = applied;
+            }
+            if (showPager) {
+                pagerY = historyY + rows * 24;
+                button(Component.literal("<"), left, pagerY, 30, () -> { page--; rebuildWidgets(); }).active = page > 0;
+                button(Component.literal(">"), left + panelWidth - 30, pagerY, 30, () -> { page++; rebuildWidgets(); }).active = end < recent.size();
+            }
+        }
+
+        // selection
+        boolean box = GhostSelection.hasBox(), picked = GhostSelection.size() > 0;
+        Button add = button(tr("select"), left, selButtons1Y, half, () -> done(tr("selected", GhostSelection.box(true))));
+        add.active = box;
+        if (!box) add.setTooltip(Tooltip.create(tr("no_corners")));
+        Button remove = button(tr("deselect"), left + half + 4, selButtons1Y, half, () -> done(tr("deselected", GhostSelection.box(false))));
+        remove.active = box && picked;
+        if (!remove.active) remove.setTooltip(Tooltip.create(tr(box ? "nothing_selected" : "no_corners")));
+        button(tr("clear"), left, selButtons2Y, third, () -> { GhostSelection.clear(); rebuildWidgets(); }).active = GhostSelection.any();
+        Button trim = button(tr("trim"), left + third + 4, selButtons2Y, third, () -> done(tr("trimmed", GhostSelection.trim(minecraft))));
+        trim.active = picked;
+        trim.setTooltip(Tooltip.create(tr("trim.desc")));
+        boolean book = minecraft.player != null && GhostMode.realBookSlot(minecraft.player) >= 0;
+        Button write = button(tr("write"), left + 2 * (third + 4), selButtons2Y, panelWidth - 2 * (third + 4), () -> done(GhostBook.exportSelection(minecraft)));
+        write.active = book;
+        write.setTooltip(Tooltip.create(book ? tr(picked ? "write.selected" : "write.all") : tr("no_book")));
+
+        // area
+        addRenderableWidget(new RadiusSlider(left, sliderY, panelWidth));
+        nearby = GhostLayer.nearbyCount(center, radius);
+        Button discard = button(tr("discard"), left, areaButtonsY, half, () -> confirm(
             tr("discard.confirm"), tr("discard.confirm.desc", radius, nearby), () -> {
                 int count = GhostLayer.discardNearby(level, center, radius);
                 if (minecraft.player != null) minecraft.player.sendOverlayMessage(tr("discard.done", count));
                 rebuildWidgets();
             }));
-        updateNearby();
-        button(tr("coop"), left, height - 28, Math.min(100, panelWidth / 2 - 80), () -> minecraft.setScreenAndShow(new CoopScreen(this)));
-        button(Component.translatable("gui.done"), width / 2 - 75, height - 28, 150, this::onClose);
+        discard.active = nearby > 0;
+        if (nearby == 0) discard.setTooltip(Tooltip.create(tr("none.range")));
+        Button moveRange = button(tr("move"), left + half + 4, areaButtonsY, half, () -> chooseSlot(to -> {
+            int moved = GhostLayer.moveToSlot(minecraft, to, GhostLayer.nearbyChanges(center, radius));
+            minecraft.player.sendOverlayMessage(tr("move.done", moved, to));
+        }));
+        moveRange.active = nearby > 0 && !linked;
+        moveRange.setTooltip(Tooltip.create(linked ? tr("linked") : nearby == 0 ? tr("none.range") : tr("move_range.desc")));
+
+        // recent
+        int minutes = MINUTES[lastMinutes];
+        long since = System.currentTimeMillis() - minutes * 60_000L;
+        button(tr("minutes", minutes), left, recentY, half, () -> {
+            lastMinutes = (lastMinutes + 1) % MINUTES.length;
+            rebuildWidgets();
+        });
+        boolean any = !GhostLayer.changedSince(since).isEmpty();
+        Button moveRecent = button(tr("move"), left + half + 4, recentY, half, () -> chooseSlot(to -> {
+            int moved = GhostLayer.moveToSlot(minecraft, to, GhostLayer.changedSince(since));
+            GhostLayer.switchSlot(minecraft, to); // "...and going forward": new edits land in the target slot too
+            minecraft.player.sendOverlayMessage(tr("move.done", moved, to));
+        }));
+        moveRecent.active = any && !linked;
+        moveRecent.setTooltip(Tooltip.create(linked ? tr("linked") : !any ? tr("none.recent") : tr("move_recent.desc")));
+
+        button(tr("coop"), left, footerY, half, () -> minecraft.setScreenAndShow(new CoopScreen(this)));
+        button(Component.translatable("gui.done"), left + half + 4, footerY, half, this::onClose);
+    }
+
+    private void done(Component message) {
+        if (minecraft.player != null) minecraft.player.sendOverlayMessage(message);
+        rebuildWidgets();
+    }
+
+    /** Slot picker; the current slot is disabled. Returns to this screen, then runs the action. */
+    private void chooseSlot(java.util.function.IntConsumer action) {
+        Screen back = this;
+        minecraft.setScreenAndShow(new Screen(tr("move.pick")) {
+            @Override protected void init() {
+                int cols = 5, w = 36, x0 = (width - cols * (w + 4) + 4) / 2;
+                for (int n = 1; n <= GhostLayer.MAX_SLOT; n++) {
+                    int to = n;
+                    addRenderableWidget(Button.builder(Component.literal("" + n), b -> {
+                        minecraft.setScreenAndShow(back);
+                        if (valid()) action.accept(to);
+                        ((GhostOperationsScreen) back).rebuildWidgets();
+                    }).bounds(x0 + (n - 1) % cols * (w + 4), height / 2 - 12 + (n - 1) / cols * 24, w, 20).build())
+                        .active = n != GhostLayer.slot();
+                }
+                addRenderableWidget(Button.builder(Component.translatable("gui.cancel"),
+                    b -> minecraft.setScreenAndShow(back)).bounds(width / 2 - 75, height / 2 + 40, 150, 20).build());
+            }
+            @Override public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float pt) {
+                super.extractRenderState(g, mx, my, pt);
+                g.centeredText(font, title, width / 2, height / 2 - 28, 0xFFFFFFFF);
+            }
+            @Override public void onClose() { minecraft.setScreenAndShow(back); }
+        });
     }
 
     private Button button(Component label, int x, int y, int width, Runnable action) {
@@ -176,12 +237,6 @@ public final class GhostOperationsScreen extends Screen {
         return null;
     }
 
-    private void updateNearby() {
-        nearby = GhostLayer.nearbyCount(center, radius);
-        if (discard != null) discard.active = nearby > 0;
-        if (moveRange != null) moveRange.active = nearby > 0 && Session.ALL.isEmpty();
-    }
-
     @Override
     public void tick() {
         if (!valid() && minecraft.gui.screen() == this) onClose();
@@ -196,19 +251,20 @@ public final class GhostOperationsScreen extends Screen {
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
-        graphics.centeredText(font, title, width / 2, 14, 0xFFFFFFFF);
-        graphics.text(font, tr("recent"), left, 82, 0xFFFFFFFF);
+        graphics.centeredText(font, title, width / 2, 6, 0xFFFFFFFF);
+        graphics.centeredText(font, tr("slot", GhostLayer.slot(), cells), width / 2, 26, 0xFFFFFFFF);
+        graphics.text(font, tr("recent"), left, recentHeaderY, GRAY);
+        graphics.text(font, tr("area"), left, areaHeaderY, GRAY);
+        graphics.text(font, tr("selection", GhostSelection.size()), left, selHeaderY, GRAY);
+        if (!showHistory) return;
+        graphics.text(font, tr("history"), left, historyY - 11, GRAY);
+        if (recent.isEmpty()) graphics.text(font, tr("empty"), left, historyY + 2, GRAY);
         int end = Math.min(recent.size(), (page + 1) * rows);
-        for (int i = page * rows; i < end; i++) {
-            String label = rowLabels.get(i - page * rows);
-            graphics.text(font, label, left,
-                106 + (i - page * rows) * 24, recent.get(i).index() <= historyPosition
-                    ? 0xFFFFFFFF : 0xFF999999);
-        }
-        if (recent.isEmpty()) graphics.text(font, tr("empty"), left, 106, 0xFFAAAAAA);
-        graphics.centeredText(font, tr("page", page + 1, Math.max(1, (recent.size() + rows - 1) / rows)),
-            width / 2, 108 + rows * 24, 0xFFAAAAAA);
-        graphics.centeredText(font, tr("nearby", nearby), width / 2, height - 164, 0xFFFFFFFF);
+        for (int i = page * rows; i < end; i++)
+            graphics.text(font, rowLabels.get(i - page * rows), left, historyY + (i - page * rows) * 24 + 6,
+                recent.get(i).index() <= historyPosition ? 0xFFFFFFFF : 0xFF999999);
+        if (showPager) graphics.centeredText(font, tr("page", page + 1, (recent.size() + rows - 1) / rows),
+            width / 2, pagerY + 6, GRAY);
     }
 
     private final class RadiusSlider extends AbstractSliderButton {
@@ -218,12 +274,16 @@ public final class GhostOperationsScreen extends Screen {
             setTooltip(Tooltip.create(tr("radius.desc")));
         }
 
-        @Override protected void updateMessage() { setMessage(tr("radius", radius)); }
+        @Override protected void updateMessage() { setMessage(tr("radius", radius, GhostLayer.nearbyCount(center, radius))); }
         @Override protected void applyValue() {
             radius = 1 + (int) Math.round(value * 63);
             lastRadius = radius;
             updateMessage();
-            updateNearby();
+        }
+        // ponytail: buttons/tooltips refresh on release, not per drag step
+        @Override public void onRelease(net.minecraft.client.input.MouseButtonEvent event) {
+            super.onRelease(event);
+            rebuildWidgets();
         }
     }
 }

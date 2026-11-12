@@ -1,6 +1,12 @@
 package dev.ghostwright;
 
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.server.network.Filterable;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.WritableBookContent;
 import java.util.LinkedHashMap;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
@@ -72,12 +78,41 @@ public final class GhostMode {
     /** Connection firewall. Only serverbound packets are filtered, so the integrated server is untouched. */
     public static boolean allowed(Packet<?> packet) {
         if (packet.type().flow() != PacketFlow.SERVERBOUND) return true;
+        if (sendingBook && packet instanceof ServerboundEditBookPacket) return true;
         if (ALLOWED.contains(packet.getClass())) return true;
         if (packet instanceof ServerboundCustomPayloadPacket p) {
             String ns = p.payload().type().id().getNamespace();
             return Config.INSTANCE.strictPayloadFirewall ? ns.equals("minecraft") : !ns.equals("axiom");
         }
         return false;
+    }
+
+    /** True only inside {@link #sendBook}, on the main thread, while the one book packet we built is in flight. */
+    private static volatile boolean sendingBook;
+
+    /** First writable-book slot of the real hotbar/offhand (the only slots the server accepts), held slot first; -1 if none. */
+    static int realBookSlot(LocalPlayer p) {
+        ItemStack[] inv = realInventory(p);
+        int held = active ? savedSlot : p.getInventory().getSelectedSlot();
+        if (held < inv.length && inv[held].is(Items.WRITABLE_BOOK)) return held;
+        for (int i : new int[] {0, 1, 2, 3, 4, 5, 6, 7, 8, 40})
+            if (i < inv.length && inv[i].is(Items.WRITABLE_BOOK)) return i;
+        return -1;
+    }
+
+    /** Send one book edit past the firewall: the bypass is limited to ServerboundEditBookPacket, only for the duration of this call. */
+    static void sendBook(Minecraft mc, int slot, List<String> pages) {
+        sendingBook = true;
+        try {
+            mc.getConnection().send(new ServerboundEditBookPacket(slot, pages, Optional.empty()));
+        } finally {
+            sendingBook = false;
+        }
+        if (active && savedInv != null && slot < savedInv.length) { // keep the saved real copy from showing a stale book on exit
+            ItemStack book = savedInv[slot].copy();
+            book.set(DataComponents.WRITABLE_BOOK_CONTENT, new WritableBookContent(pages.stream().map(Filterable::passThrough).toList()));
+            savedInv[slot] = book; // ponytail: the server resyncs anyway; this only hides the flicker
+        }
     }
 
     static void toggle(Minecraft mc) {
@@ -102,6 +137,7 @@ public final class GhostMode {
         savedInv = new ItemStack[inv.getContainerSize()];
         for (int i = 0; i < savedInv.length; i++) savedInv[i] = inv.getItem(i).copy();
         savedSlot = inv.getSelectedSlot();
+        boolean wand = p.getMainHandItem().is(Items.WRITABLE_BOOK);
         savedCarried = p.containerMenu.getCarried().copy();
         capture(mc, p);
         Entity seat = p.getVehicle();
@@ -109,6 +145,8 @@ public final class GhostMode {
         unseat(p);
         if (body != null && seat != null) body.startRiding(seat, true, false); // body keeps the seat
         GhostInventory.applyTo(mc, p);
+        // ponytail: overwrites whatever the persisted ghost hotbar had in the selected slot; pick a free slot if that bites
+        if (wand && !p.getMainHandItem().is(Items.WRITABLE_BOOK)) inv.setItem(inv.getSelectedSlot(), new ItemStack(Items.WRITABLE_BOOK));
         applyCreative(mc, p);
         AxiomBridge.grant();
         GhostLayer.ensureLoaded(mc);
@@ -138,6 +176,7 @@ public final class GhostMode {
     /** Leave ghost mode, restoring the real local state. */
     static void exit(Minecraft mc, String messageKey, Object... args) {
         if (!active) return;
+        GhostSelection.clear();
         AxiomBridge.closeEditor(); // still firewalled: its game-mode/slot packets die here
         LocalPlayer p = mc.player;
         if (p != null) {
@@ -209,6 +248,7 @@ public final class GhostMode {
     static void drop() {
         if (!active) return;
         Minecraft mc = Minecraft.getInstance();
+        GhostSelection.clear();
         AxiomBridge.closeEditor();
         if (mc.player != null) GhostInventory.captureFrom(mc, mc.player);
         removeBody();

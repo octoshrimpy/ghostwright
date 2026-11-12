@@ -48,8 +48,17 @@ public final class Ghostwright implements ClientModInitializer {
 
         Materials.init(KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ghostwright.materials", InputConstants.KEY_LALT, category)));
 
+        // before handleKeybinds, so the wand's middle-click wins over pick-block (and Axiom's infinite-reach pick)
+        ClientTickEvents.START_CLIENT_TICK.register(mc -> {
+            if (!GhostSelection.wand(mc)) return;
+            while (mc.options.keyAttack.consumeClick()) GhostWand.click(0);
+            while (mc.options.keyUse.consumeClick()) GhostWand.click(1);
+            while (mc.options.keyPickItem.consumeClick()) GhostWand.click(2);
+        });
+        net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT.register((mc, screen, w, h) -> GhostBook.offerImport(mc, screen, w));
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             while (toggle.consumeClick()) GhostMode.toggle(mc);
+            GhostBook.tickPreview(mc);
             while (showBlocks.consumeClick()) {
                 Config.INSTANCE.showGhostBlocks = !Config.INSTANCE.showGhostBlocks;
                 Config.save(); // also re-syncs the level
@@ -75,6 +84,6 @@ public final class Ghostwright implements ClientModInitializer {
         ClientCommandRegistrationCallback.EVENT.register((d, ctx) -> Link.register(d));
         ClientReceiveMessageEvents.ALLOW_CHAT.register((msg, signed, profile, bound, time) -> !Link.onChat(msg, profile == null ? null : profile.name()));
         ClientReceiveMessageEvents.ALLOW_GAME.register((msg, overlay) -> !Link.onChat(msg, null));
-        LevelRenderEvents.END_MAIN.register(DeletionRenderer::render); // BEFORE_GIZMOS runs at submit time, before the main pass clears the target
+        LevelRenderEvents.END_MAIN.register(ctx -> { DeletionRenderer.render(ctx); GhostSelection.render(ctx); }); // BEFORE_GIZMOS runs at submit time, before the main pass clears the target
     }
 }
