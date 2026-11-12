@@ -21,6 +21,7 @@ public final class GhostOperationsScreen extends Screen {
     private static final int GRAY = 0xFFAAAAAA;
     private static final int[] MINUTES = {5, 10, 15, 30, 60};
     private static int lastMinutes;
+    private static boolean historyOpen;
     private final ClientLevel level;
     private final Vec3 center;
     private final ArrayList<String> rowLabels = new ArrayList<>();
@@ -29,7 +30,7 @@ public final class GhostOperationsScreen extends Screen {
     private int radius = lastRadius;
     private int page, rows, left, panelWidth, historyPosition, nearby, historyY, pagerY;
     private boolean showHistory, showPager;
-    private int recentHeaderY, areaHeaderY, selHeaderY;
+    private int slotHeaderY, historyHeaderY, recentHeaderY, areaHeaderY, selHeaderY;
 
     public GhostOperationsScreen() {
         super(tr("title"));
@@ -55,30 +56,39 @@ public final class GhostOperationsScreen extends Screen {
         historyPosition = GhostOperations.position();
         panelWidth = Math.min(440, width - 24);
         left = (width - panelWidth) / 2;
-        int half = (panelWidth - 4) / 2, third = (panelWidth - 8) / 3;
+        int half = (panelWidth - 4) / 2, third = (panelWidth - 8) / 3, quarter = (panelWidth - 12) / 4;
         boolean linked = !Session.ALL.isEmpty();
         int slot = GhostLayer.slot();
 
-        // header: slot switcher, arrows switch immediately
-        int slotRowY = 20;
-        for (int dir : new int[] {-1, 1}) {
-            Button arrow = button(Component.literal(dir < 0 ? "<" : ">"), dir < 0 ? left : left + panelWidth - 20, slotRowY, 20, () -> {
-                GhostLayer.switchSlot(minecraft, (slot - 1 + dir + GhostLayer.MAX_SLOT) % GhostLayer.MAX_SLOT + 1);
+        // slot: switch with the arrows, delete everything in it from the middle
+        slotHeaderY = 20;
+        int slotRowY = slotHeaderY + 12;
+        for (int direction : new int[] {-1, 1}) {
+            Button arrow = button(Component.literal(direction < 0 ? "<" : ">"), direction < 0 ? left : left + panelWidth - 20, slotRowY, 20, () -> {
+                GhostLayer.switchSlot(minecraft, (slot - 1 + direction + GhostLayer.MAX_SLOT) % GhostLayer.MAX_SLOT + 1);
                 rebuildWidgets();
             });
             arrow.active = !linked;
             if (linked) arrow.setTooltip(Tooltip.create(tr("slot.linked")));
         }
+        Button deleteSlot = button(tr("delete_slot", slot), left + 24, slotRowY, panelWidth - 48, () -> confirm(
+            tr("delete_slot.confirm", slot), tr("delete_slot.confirm.desc", cells),
+            () -> done(tr("delete_slot.done", GhostLayer.discardSlot(level, minecraft.player.blockPosition()), slot))));
+        deleteSlot.active = cells > 0;
 
-        int controlsY = 44;
-        button(tr("undo"), left, controlsY, third, () -> { GhostOperations.undo(); rebuildWidgets(); }).active = GhostOperations.canUndo();
-        button(tr("redo"), left + third + 4, controlsY, third, () -> { GhostOperations.redo(); rebuildWidgets(); }).active = GhostOperations.canRedo();
-        button(tr("editor"), left + 2 * (third + 4), controlsY, third, () -> {
+        // history: undo/redo, the Axiom editor, and the edit list, which starts folded because it is rarely needed
+        historyHeaderY = slotRowY + 26;
+        int controlsY = historyHeaderY + 12;
+        button(tr("undo"), left, controlsY, quarter, () -> { GhostOperations.undo(); rebuildWidgets(); }).active = GhostOperations.canUndo();
+        button(tr("redo"), left + quarter + 4, controlsY, quarter, () -> { GhostOperations.redo(); rebuildWidgets(); }).active = GhostOperations.canRedo();
+        button(tr("editor"), left + 2 * (quarter + 4), controlsY, quarter, () -> {
             if (valid()) {
                 minecraft.setScreenAndShow(null);
                 GhostOperations.openEditor();
             }
         }).active = GhostOperations.AXIOM;
+        button(tr(historyOpen ? "history.hide" : "history.show"), left + 3 * (quarter + 4), controlsY, panelWidth - 3 * (quarter + 4),
+            () -> { historyOpen = !historyOpen; rebuildWidgets(); });
         controlsY += 24;
         if (GhostOperations.canConvert()) {
             button(tr("convert"), left, controlsY, panelWidth, () -> { GhostOperations.convert(); rebuildWidgets(); })
@@ -86,19 +96,19 @@ public final class GhostOperationsScreen extends Screen {
             controlsY += 24;
         }
 
-        // bottom stack, pinned above the footer
-        int footerY = height - 28, recentY = footerY - 24;
-        recentHeaderY = recentY - 12;
-        int areaButtonsY = recentHeaderY - 26, sliderY = areaButtonsY - 24;
-        areaHeaderY = sliderY - 12;
-        int selButtons2Y = areaHeaderY - 26, selButtons1Y = selButtons2Y - 24;
-        selHeaderY = selButtons1Y - 12;
+        // selection, area and recent sections stack below; with history open they pin to the bottom and history fills the gap
+        int stackHeight = 160, bottomSelHeaderY = height - 28 - stackHeight;
+        selHeaderY = historyOpen ? bottomSelHeaderY : Math.min(controlsY + 2, bottomSelHeaderY);
+        int selButtons1Y = selHeaderY + 12, selButtons2Y = selButtons1Y + 24;
+        areaHeaderY = selButtons2Y + 26;
+        int sliderY = areaHeaderY + 12, areaButtonsY = sliderY + 24;
+        recentHeaderY = areaButtonsY + 26;
+        int recentY = recentHeaderY + 12, footerY = recentY + 24;
 
-        // history fills what is left between the top controls and the Area header
-        historyY = controlsY + 12;
+        historyY = controlsY + 2;
         int avail = selHeaderY - 6 - historyY;
-        rows = avail / 24;
-        showPager = recent.size() > rows;
+        rows = historyOpen ? avail / 24 : 0;
+        showPager = historyOpen && recent.size() > rows;
         if (showPager) rows = (avail - 24) / 24;
         showHistory = rows >= 1;
         if (showHistory) {
@@ -254,12 +264,12 @@ public final class GhostOperationsScreen extends Screen {
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
         graphics.centeredText(font, title, width / 2, 6, 0xFFFFFFFF);
-        graphics.centeredText(font, tr("slot", GhostLayer.slot(), cells), width / 2, 26, 0xFFFFFFFF);
+        graphics.text(font, tr("slot", GhostLayer.slot(), cells), left, slotHeaderY, GRAY);
+        graphics.text(font, tr("history", recent.size()), left, historyHeaderY, GRAY);
         graphics.text(font, tr("recent"), left, recentHeaderY, GRAY);
         graphics.text(font, tr("area"), left, areaHeaderY, GRAY);
         graphics.text(font, tr("selection", GhostSelection.size()), left, selHeaderY, GRAY);
         if (!showHistory) return;
-        graphics.text(font, tr("history"), left, historyY - 11, GRAY);
         if (recent.isEmpty()) graphics.text(font, tr("empty"), left, historyY + 2, GRAY);
         int end = Math.min(recent.size(), (page + 1) * rows);
         for (int index = page * rows; index < end; index++)

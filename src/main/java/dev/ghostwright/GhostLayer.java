@@ -155,10 +155,23 @@ public final class GhostLayer {
         Minecraft mc = Minecraft.getInstance();
         if (!GhostMode.active() || expectedLevel == null || mc.level != expectedLevel) return 0;
         ensureLoaded(mc);
-        Long2ObjectOpenHashMap<BlockState> snapshot = nearbyChanges(center, radius);
+        return discard(nearbyChanges(center, radius), BlockPos.containing(center), "ghostwright.history.discard");
+    }
+
+    /** Undoably discard every ghost change in the active slot. */
+    public static int discardSlot(ClientLevel expectedLevel, BlockPos origin) {
+        Minecraft mc = Minecraft.getInstance();
+        if (!GhostMode.active() || expectedLevel == null || mc.level != expectedLevel) return 0;
+        ensureLoaded(mc);
+        Long2ObjectOpenHashMap<BlockState> snapshot = new Long2ObjectOpenHashMap<>();
+        for (Long2ObjectOpenHashMap<BlockState> cells : bySection.values()) snapshot.putAll(cells);
+        return discard(snapshot, origin, "ghostwright.history.discard_slot");
+    }
+
+    private static int discard(Long2ObjectOpenHashMap<BlockState> snapshot, BlockPos origin, String descriptionKey) {
         if (snapshot.isEmpty()) return 0;
-        String description = Component.translatable("ghostwright.history.discard", snapshot.size()).getString();
-        if (GhostOperations.AXIOM) AxiomOperations.pushDiscard(snapshot, BlockPos.containing(center), description);
+        String description = Component.translatable(descriptionKey, snapshot.size()).getString();
+        if (GhostOperations.AXIOM) AxiomOperations.pushDiscard(snapshot, origin, description);
         else LocalHistory.push(description, () -> applyChange(snapshot, false), () -> applyChange(snapshot, true));
         return snapshot.size();
     }
