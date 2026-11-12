@@ -54,7 +54,7 @@ public final class Ghostwright implements ClientModInitializer {
                 Config.INSTANCE.showGhostBlocks = !Config.INSTANCE.showGhostBlocks;
                 Config.save(); // also re-syncs the level
                 if (mc.player != null) mc.player.sendOverlayMessage(Component.translatable(
-                    Config.INSTANCE.showGhostBlocks ? "ghostwright.show_blocks.on" : "ghostwright.show_blocks.off"));
+                    Config.INSTANCE.showGhostBlocks ? "ghostwright.show_blocks.on" : "ghostwright.show_blocks.off", GhostLayer.slot()));
             }
             while (operations.consumeClick()) openOperations();
             GhostMode.tick(mc);

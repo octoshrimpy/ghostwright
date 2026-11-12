@@ -90,7 +90,17 @@ final class Link {
             .then(ClientCommands.literal("accept").then(ClientCommands.argument("id", StringArgumentType.word())
                 .executes(c -> { accept(StringArgumentType.getString(c, "id")); return 1; })))
             .then(ClientCommands.literal("leave").executes(c -> { Session.closeAll(); return 1; }))
-            .then(ClientCommands.literal("nat").executes(c -> { nat(); return 1; })));
+            .then(ClientCommands.literal("nat").executes(c -> { nat(); return 1; }))
+            .then(book("export", GhostBook::export))
+            .then(book("import", GhostBook::importBook)));
+    }
+
+    /** {@code /ghostwright <name> [slot]} for the book commands; the slot defaults to the active one. */
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<FabricClientCommandSource> book(String name, java.util.function.BiFunction<Minecraft, Integer, Component> run) {
+        return ClientCommands.literal(name)
+            .executes(c -> { say(run.apply(Minecraft.getInstance(), GhostLayer.slot())); return 1; })
+            .then(ClientCommands.argument("slot", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, GhostLayer.MAX_SLOT))
+                .executes(c -> { say(run.apply(Minecraft.getInstance(), com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "slot"))); return 1; }));
     }
 
     /** Disconnect: invites name players on the server we just left. */
