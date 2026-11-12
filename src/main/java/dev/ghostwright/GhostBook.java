@@ -67,11 +67,11 @@ final class GhostBook {
         return pages;
     }
 
-    /** Ctrl + open a Ghostwright book (ghost blocks shown, not in ghost mode): offer to import it into the active slot. */
+    /** Ctrl + open a Ghostwright book (in ghost mode, or ghost blocks shown): offer to import it into the active slot. */
     static void offerImport(Minecraft mc, net.minecraft.client.gui.screens.Screen screen, int width, int height) {
         if (!(screen instanceof net.minecraft.client.gui.screens.inventory.BookViewScreen
                 || screen instanceof net.minecraft.client.gui.screens.inventory.BookEditScreen)) return;
-        if (mc.player == null || GhostMode.active() || !Config.INSTANCE.showGhostBlocks) return;
+        if (mc.player == null || !(GhostMode.active() || Config.INSTANCE.showGhostBlocks)) return;
         if (!GhostWand.ctrl()) return;
         if (!valid(mc.player.getMainHandItem())) return;
         int y = Math.min(220, height - 48); // below the book's Done/Sign row (y 196)
@@ -138,10 +138,8 @@ final class GhostBook {
         return Component.translatable("ghostwright.book." + key, args);
     }
 
-    /** Both directions need the real held item and an unfiltered connection, so neither works in ghost mode. */
     private static Component precheck(Minecraft mc, int n) {
         if (mc.player == null || mc.level == null) return tr("no_player");
-        if (GhostMode.active()) return tr("ghost_mode");
         if (n < 1 || n > GhostLayer.MAX_SLOT) return tr("bad_slot", GhostLayer.MAX_SLOT);
         return null;
     }
@@ -149,6 +147,7 @@ final class GhostBook {
     static Component export(Minecraft mc, int n) {
         Component bad = precheck(mc, n);
         if (bad != null) return bad;
+        if (GhostMode.active()) return tr("ghost_mode"); // needs the real held book; ghost mode has exportSelection
         if (!mc.player.getMainHandItem().is(Items.WRITABLE_BOOK)) return tr("no_writable_book");
         try {
             return send(mc, GhostLayer.slotCells(mc, n), n, mc.player.getInventory().getSelectedSlot());

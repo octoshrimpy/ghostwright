@@ -172,9 +172,9 @@ public final class DeletionRenderer {
         }
     }
 
-    // Deletions follow H like placements; by default only outside ghost mode, where the deleted blocks are hidden as local air.
+    // Deletions follow H like placements; by default only outside ghost mode, where the deleted blocks are hidden as local air. A held book always shows its own.
     private static boolean outlines() {
-        return Config.INSTANCE.showDeletionOutlines && Config.INSTANCE.showGhostBlocks
+        return GhostBook.preview != null || Config.INSTANCE.showDeletionOutlines && Config.INSTANCE.showGhostBlocks
             && !(Config.INSTANCE.outlinesOnlyOutsideGhost && GhostMode.active());
     }
 
