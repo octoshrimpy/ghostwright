@@ -43,6 +43,9 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
+import org.joml.Vector3f;
+import org.joml.Vector3fc;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
 
 /**
  * Red outlines over real blocks that a ghost edit deleted, and (when shown outside ghost mode) translucent
@@ -51,11 +54,11 @@ import org.joml.Matrix4fStack;
  * (deletion change, block update, chunk load). The frame path only culls, sorts and draws.
  */
 public final class DeletionRenderer {
-    // Color and thickness are baked into vertices; read from Config at bake time (configChanged rebakes all, incl. on mode/H toggles).
+    // Color is baked into vertices; read from Config at bake time (configChanged rebakes all, incl. on mode/H toggles).
     private static int color;
-    private static float t;                      // half line thickness
     private static final float PAD = 0.004f;    // keep lines off the block faces
     private static final int PLACED_ALPHA = 0x90 << 24;
+    private static final int DELETED_ALPHA = 0x20 << 24;
     private static final int FULL_BRIGHT = 0xF000F0; // ponytail: ghosts ignore world light; sampling level light per quad is the upgrade
     private static final int BAKE_SECTIONS_PER_FRAME = 8;
     private static final int ANCHOR_GRID = 1024;  // vertices are baked relative to this grid to keep float precision
@@ -104,13 +107,22 @@ public final class DeletionRenderer {
     private static final PoseStack pose = new PoseStack();
     private static BufferBuilder blockBuilder;
     private static int blockQuads;
+    private static boolean inflate;               // ghost replaces a real block: push faces off it so they don't z-fight
+    private static final float INFLATE = 1.004f;
     private static final BlockQuadOutput BLOCK_OUT = (x, y, z, quad, qi) -> {
         for (int i = 0; i < 4; i++) qi.setColor(i, qi.getColor(i) & 0xFFFFFF | PLACED_ALPHA);
         qi.setLightCoords(FULL_BRIGHT);
+        if (inflate) quad = new BakedQuad(grow(quad.position0()), grow(quad.position1()), grow(quad.position2()), grow(quad.position3()),
+                quad.packedUV0(), quad.packedUV1(), quad.packedUV2(), quad.packedUV3(), quad.direction(), quad.materialInfo());
         blockBuilder.putBlockBakedQuad(x, y, z, quad, qi);
         blockQuads++;
     };
     private static int anchorX, anchorY, anchorZ;
+
+    /** Scale a model-space vertex about the block center. */
+    static Vector3f grow(Vector3fc p) {
+        return new Vector3f(p).sub(0.5f, 0.5f, 0.5f).mul(INFLATE).add(0.5f, 0.5f, 0.5f);
+    }
 
     static void markDirty(long section) {
         Mesh m = meshes.get(section);
@@ -146,7 +158,7 @@ public final class DeletionRenderer {
         }
     }
 
-    /** Color/thickness changed: every mesh is stale. */
+    /** Color changed: every mesh is stale. */
     static void configChanged() {
         for (int i = 0; i < list.size(); i++) {
             Mesh m = list.get(i);
@@ -154,9 +166,10 @@ public final class DeletionRenderer {
         }
     }
 
-    // By default outlines show only while ghost mode is off; while on, the deleted blocks are hidden as local air.
+    // Deletions follow H like placements; by default only outside ghost mode, where the deleted blocks are hidden as local air.
     private static boolean outlines() {
-        return Config.INSTANCE.showDeletionOutlines && !(Config.INSTANCE.outlinesOnlyOutsideGhost && GhostMode.active());
+        return Config.INSTANCE.showDeletionOutlines && Config.INSTANCE.showGhostBlocks
+            && !(Config.INSTANCE.outlinesOnlyOutsideGhost && GhostMode.active());
     }
 
     /** In ghost mode the ghost blocks are real local blocks, so boxes only draw outside it. */
@@ -247,7 +260,6 @@ public final class DeletionRenderer {
     /** Rebuild dirty sections nearest-first, bounded by count and time. */
     private static void bakeNearest(ClientLevel level, double px, double py, double pz, double maxDistSq) {
         long start = System.nanoTime(), budget = (long) (Config.INSTANCE.bakeBudgetMs * 1_000_000L);
-        t = Config.INSTANCE.lineThickness * 0.5f;
         for (int done = 0; done < BAKE_SECTIONS_PER_FRAME && dirtyCount > 0; done++) {
             int best = -1;
             double bestD = Double.MAX_VALUE;
@@ -296,12 +308,18 @@ public final class DeletionRenderer {
             if (deletion ? !outlines : !placements) continue;
             long packed = e.getLongKey();
             cursor.set(packed);
-            if (GhostLayer.realState(level, cursor, packed) == ghost) continue; // real world already matches
+            BlockState real = GhostLayer.realState(level, cursor, packed);
+            if (real == ghost) continue; // real world already matches
             float x = cursor.getX() - anchorX, y = cursor.getY() - anchorY, z = cursor.getZ() - anchorZ;
-            if (deletion) { color = outlineColor; emitBox(bb, x - PAD, y - PAD, z - PAD, x + 1 + PAD, y + 1 + PAD, z + 1 + PAD); }
+            if (deletion) {
+                // quad() emits both windings and the box shows front+back faces: ~4 alpha layers stack, so keep this low
+                color = DELETED_ALPHA | outlineColor & 0xFFFFFF;
+                emitFilled(bb, x - PAD, y - PAD, z - PAD, x + 1 + PAD, y + 1 + PAD, z + 1 + PAD);
+            }
             else if (ghost.getBlock() instanceof AbstractChestBlock<?>) bakeChest(chestBuilder, ghost, x, y, z);
             else {
                 blockQuads = 0;
+                inflate = !real.isAir();
                 if (blockRenderer == null) blockRenderer = new ModelBlockRenderer(false, true, Minecraft.getInstance().getBlockColors());
                 // Exact BlockState model; face culling checks the real world only, so touching ghosts both draw their shared faces.
                 blockRenderer.tesselateBlock(BLOCK_OUT, x, y, z, level, cursor, ghost, models.get(ghost), ghost.getSeed(cursor));
@@ -351,33 +369,6 @@ public final class DeletionRenderer {
         quad(c, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1);
         quad(c, x0, y0, z0, x0, y1, z0, x0, y1, z1, x0, y0, z1);
         quad(c, x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1);
-    }
-
-    private static void emitBox(VertexConsumer c, float x0, float y0, float z0, float x1, float y1, float z1) {
-        for (int i = 0; i < 4; i++) {
-            float a = (i & 1) == 0 ? y0 : y1, b = (i & 2) == 0 ? z0 : z1;
-            edgeX(c, x0, x1, a, b);
-            a = (i & 1) == 0 ? x0 : x1;
-            edgeY(c, y0, y1, a, b);
-            b = (i & 2) == 0 ? y0 : y1;
-            edgeZ(c, z0, z1, a, b);
-        }
-    }
-
-    // Each edge is two crossed thin quads, emitted in both windings so culling never hides them.
-    private static void edgeX(VertexConsumer c, float x0, float x1, float y, float z) {
-        quad(c, x0, y - t, z, x1, y - t, z, x1, y + t, z, x0, y + t, z);
-        quad(c, x0, y, z - t, x1, y, z - t, x1, y, z + t, x0, y, z + t);
-    }
-
-    private static void edgeY(VertexConsumer c, float y0, float y1, float x, float z) {
-        quad(c, x - t, y0, z, x + t, y0, z, x + t, y1, z, x - t, y1, z);
-        quad(c, x, y0, z - t, x, y0, z + t, x, y1, z + t, x, y1, z - t);
-    }
-
-    private static void edgeZ(VertexConsumer c, float z0, float z1, float x, float y) {
-        quad(c, x - t, y, z0, x + t, y, z0, x + t, y, z1, x - t, y, z1);
-        quad(c, x, y - t, z0, x, y + t, z0, x, y + t, z1, x, y - t, z1);
     }
 
     private static void quad(VertexConsumer c, float ax, float ay, float az, float bx, float by, float bz,

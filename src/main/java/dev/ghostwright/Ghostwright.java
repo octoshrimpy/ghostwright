@@ -75,6 +75,6 @@ public final class Ghostwright implements ClientModInitializer {
         ClientCommandRegistrationCallback.EVENT.register((d, ctx) -> Link.register(d));
         ClientReceiveMessageEvents.ALLOW_CHAT.register((msg, signed, profile, bound, time) -> !Link.onChat(msg, profile == null ? null : profile.name()));
         ClientReceiveMessageEvents.ALLOW_GAME.register((msg, overlay) -> !Link.onChat(msg, null));
-        LevelRenderEvents.BEFORE_GIZMOS.register(DeletionRenderer::render);
+        LevelRenderEvents.END_MAIN.register(DeletionRenderer::render); // BEFORE_GIZMOS runs at submit time, before the main pass clears the target
     }
 }

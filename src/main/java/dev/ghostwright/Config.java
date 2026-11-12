@@ -52,7 +52,6 @@ public final class Config {
     // Deletion outlines
     public boolean showDeletionOutlines = true;
     public int outlineColor = 0xFFFF2020; // ARGB
-    public float lineThickness = 0.05f;   // blocks
     public int outlineDistance = 96;
     public int maxBoxes = 4096;
     public float bakeBudgetMs = 2.0f;
@@ -70,7 +69,6 @@ public final class Config {
     /** Hand-edited files can hold anything; keep every value inside its slider range. */
     private void clamp() {
         flySpeedMultiplier = Math.clamp(flySpeedMultiplier, 0.25f, 5f);
-        lineThickness = Math.clamp(lineThickness, 0.01f, 0.2f);
         outlineDistance = Math.clamp(outlineDistance, 16, 512);
         maxBoxes = Math.clamp(maxBoxes, 256, 32768);
         bakeBudgetMs = Math.clamp(bakeBudgetMs, 0.5f, 10f);
@@ -166,10 +164,6 @@ public final class Config {
                 .option(Option.<Color>createBuilder().name(tr("color")).description(desc("color"))
                     .binding(new Color(d.outlineColor, true), () -> new Color(c.outlineColor, true), v -> c.outlineColor = v.getRGB())
                     .controller(o -> ColorControllerBuilder.create(o).allowAlpha(true))
-                    .build())
-                .option(Option.<Float>createBuilder().name(tr("thickness")).description(desc("thickness"))
-                    .binding(d.lineThickness, () -> c.lineThickness, v -> c.lineThickness = v)
-                    .controller(o -> FloatSliderControllerBuilder.create(o).range(0.01f, 0.2f).step(0.01f))
                     .build())
                 .option(Option.<Integer>createBuilder().name(tr("distance")).description(desc("distance"))
                     .binding(d.outlineDistance, () -> c.outlineDistance, v -> c.outlineDistance = v)

@@ -102,8 +102,6 @@
   "ghostwright.config.outlines_show.desc": "Draw a box around every real block a ghost edit deleted.",
   "ghostwright.config.color": "Outline color",
   "ghostwright.config.color.desc": "Color and transparency (alpha) of the outline lines.",
-  "ghostwright.config.thickness": "Line thickness",
-  "ghostwright.config.thickness.desc": "Width of the outline lines, in blocks.",
   "ghostwright.config.distance": "Max render distance",
   "ghostwright.config.distance.desc": "Outlines farther than this many blocks from the camera are not drawn.",
   "ghostwright.config.max_boxes": "Max boxes",
