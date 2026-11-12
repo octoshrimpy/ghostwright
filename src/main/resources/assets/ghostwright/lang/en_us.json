@@ -106,7 +106,7 @@
   "ghostwright.config.view": "Real world view",
   "ghostwright.config.view.desc": "Seeing ghost edits while ghost mode is off.",
   "ghostwright.config.show_blocks": "Show ghost blocks in the real world",
-  "ghostwright.config.show_blocks.desc": "Show translucent boxes for ghost blocks outside ghost mode, tinted by block color. View only: no collision or world changes. Ghost mode always shows editable ghost blocks without adding collision; this toggle only controls the outside preview. Bind the toggle in Controls (unbound by default). Deletions remain outlines. Hold the materials key (Left Alt by default) for a list of what the ghost blocks need.",
+  "ghostwright.config.show_blocks.desc": "Show translucent boxes for ghost blocks outside ghost mode, tinted by block color. View only: no collision or world changes. Ghost mode always shows editable ghost blocks without adding collision; this toggle only controls the outside preview. Bind the toggle in Controls (unbound by default). Deletions remain outlines. Hold the materials key (M by default) for a list of what the ghost blocks need.",
 
   "ghostwright.config.outlines": "Deletion outlines",
   "ghostwright.config.outlines.desc": "Boxes drawn around real blocks that a ghost edit deleted.",
@@ -142,6 +142,7 @@
   "ghostwright.book.invalid": "That book isn't valid Ghostwright data: %s",
   "ghostwright.book.linked": "Leave the co-op link before importing into the active slot.",
   "ghostwright.book.import_button": "Import to ghost slot %s",
+  "ghostwright.book.opacity": "Ghost block opacity: %s%%",
   "ghostwright.book.imported": "Merged %s ghost blocks from the book into slot %s.",
   "ghostwright.book.no_real_book": "Put a book and quill in your real hotbar first.",
   "ghostwright.book.failed": "Book failed: %s",

@@ -53,6 +53,7 @@ public final class Config {
     public boolean showDeletionOutlines = true;
     public int outlineColor = 0xFFFF2020; // ARGB
     public int outlineDistance = 96;
+    public int ghostOpacity = 0x90; // alpha of placed ghost blocks, 0-255
     public int maxBoxes = 4096;
     public float bakeBudgetMs = 2.0f;
     public boolean outlinesOnlyOutsideGhost = true;
@@ -70,6 +71,7 @@ public final class Config {
     private void clamp() {
         flySpeedMultiplier = Math.clamp(flySpeedMultiplier, 0.25f, 5f);
         outlineDistance = Math.clamp(outlineDistance, 16, 512);
+        ghostOpacity = Math.clamp(ghostOpacity, 16, 255);
         maxBoxes = Math.clamp(maxBoxes, 256, 32768);
         bakeBudgetMs = Math.clamp(bakeBudgetMs, 0.5f, 10f);
     }

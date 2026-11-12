@@ -137,7 +137,7 @@ public final class GhostMode {
         savedInv = new ItemStack[inv.getContainerSize()];
         for (int i = 0; i < savedInv.length; i++) savedInv[i] = inv.getItem(i).copy();
         savedSlot = inv.getSelectedSlot();
-        boolean wand = p.getMainHandItem().is(Items.WRITABLE_BOOK);
+        ItemStack held = p.getMainHandItem().copy();
         savedCarried = p.containerMenu.getCarried().copy();
         capture(mc, p);
         Entity seat = p.getVehicle();
@@ -146,7 +146,9 @@ public final class GhostMode {
         if (body != null && seat != null) body.startRiding(seat, true, false); // body keeps the seat
         GhostInventory.applyTo(mc, p);
         // ponytail: overwrites whatever the persisted ghost hotbar had in the selected slot; pick a free slot if that bites
-        if (wand && !p.getMainHandItem().is(Items.WRITABLE_BOOK)) inv.setItem(inv.getSelectedSlot(), new ItemStack(Items.WRITABLE_BOOK));
+        // A Ghostwright book comes along so its blocks preview while flying; a plain book and quill becomes the selection wand.
+        if (GhostBook.valid(held)) inv.setItem(inv.getSelectedSlot(), held);
+        else if (held.is(Items.WRITABLE_BOOK) && !p.getMainHandItem().is(Items.WRITABLE_BOOK)) inv.setItem(inv.getSelectedSlot(), new ItemStack(Items.WRITABLE_BOOK));
         applyCreative(mc, p);
         AxiomBridge.grant();
         GhostLayer.ensureLoaded(mc);

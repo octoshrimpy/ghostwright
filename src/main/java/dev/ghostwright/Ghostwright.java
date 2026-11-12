@@ -46,16 +46,16 @@ public final class Ghostwright implements ClientModInitializer {
             new KeyMapping("key.ghostwright.show_blocks", InputConstants.UNKNOWN.getValue(), category));
         operations = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ghostwright.operations", InputConstants.KEY_N, category));
 
-        Materials.init(KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ghostwright.materials", InputConstants.KEY_LALT, category)));
+        Materials.init(KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ghostwright.materials", InputConstants.KEY_M, category)));
 
         // before handleKeybinds, so the wand's middle-click wins over pick-block (and Axiom's infinite-reach pick)
         ClientTickEvents.START_CLIENT_TICK.register(mc -> {
             if (!GhostSelection.wand(mc)) return;
             while (mc.options.keyAttack.consumeClick()) GhostWand.click(0);
-            while (mc.options.keyUse.consumeClick()) GhostWand.click(1);
+            if (!GhostWand.ctrl()) while (mc.options.keyUse.consumeClick()) GhostWand.click(1);
             while (mc.options.keyPickItem.consumeClick()) GhostWand.click(2);
         });
-        net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT.register((mc, screen, w, h) -> GhostBook.offerImport(mc, screen, w));
+        net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT.register((mc, screen, w, h) -> GhostBook.offerImport(mc, screen, w, h));
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             while (toggle.consumeClick()) GhostMode.toggle(mc);
             GhostBook.tickPreview(mc);

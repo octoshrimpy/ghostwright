@@ -67,31 +67,47 @@ final class GhostBook {
         return pages;
     }
 
-    /** Alt + open a Ghostwright book (ghost blocks shown, not in ghost mode): offer to import it into the active slot. */
-    static void offerImport(Minecraft mc, net.minecraft.client.gui.screens.Screen screen, int width) {
+    /** Ctrl + open a Ghostwright book (ghost blocks shown, not in ghost mode): offer to import it into the active slot. */
+    static void offerImport(Minecraft mc, net.minecraft.client.gui.screens.Screen screen, int width, int height) {
         if (!(screen instanceof net.minecraft.client.gui.screens.inventory.BookViewScreen
                 || screen instanceof net.minecraft.client.gui.screens.inventory.BookEditScreen)) return;
         if (mc.player == null || GhostMode.active() || !Config.INSTANCE.showGhostBlocks) return;
-        if (!com.mojang.blaze3d.platform.InputConstants.isKeyDown(com.mojang.blaze3d.platform.InputConstants.KEY_LALT)
-                && !com.mojang.blaze3d.platform.InputConstants.isKeyDown(com.mojang.blaze3d.platform.InputConstants.KEY_RALT)) return;
-        List<String> pages = pagesOf(mc.player.getMainHandItem());
-        if (pages == null || pages.isEmpty() || !pages.get(0).startsWith(HEADER)) return;
+        if (!GhostWand.ctrl()) return;
+        if (!valid(mc.player.getMainHandItem())) return;
+        int y = Math.min(220, height - 48); // below the book's Done/Sign row (y 196)
         int slot = GhostLayer.slot();
         net.fabricmc.fabric.api.client.screen.v1.Screens.getWidgets(screen).add(
             net.minecraft.client.gui.components.Button.builder(tr("import_button", slot), b -> {
                 Component result = importBook(mc, slot);
                 mc.setScreenAndShow(null);
                 if (mc.player != null) mc.player.sendOverlayMessage(result);
-            }).bounds(width / 2 - 100, 4, 200, 20).build());
+            }).bounds(width / 2 - 100, y, 200, 20).build());
+        net.fabricmc.fabric.api.client.screen.v1.Screens.getWidgets(screen).add(new OpacitySlider(width / 2 - 100, y + 24));
     }
 
-    /** Held Ghostwright book (ghost blocks shown, not in ghost mode): the renderer draws its cells instead of the slot. */
+    private static final class OpacitySlider extends net.minecraft.client.gui.components.AbstractSliderButton {
+        OpacitySlider(int x, int y) {
+            super(x, y, 200, 20, Component.empty(), (Config.INSTANCE.ghostOpacity - 16) / 239.0);
+            updateMessage();
+        }
+        @Override protected void updateMessage() { setMessage(tr("opacity", Math.round(Config.INSTANCE.ghostOpacity * 100 / 255f))); }
+        @Override protected void applyValue() {
+            Config.INSTANCE.ghostOpacity = 16 + (int) Math.round(value * 239);
+            DeletionRenderer.configChanged(); // live re-bake while dragging
+        }
+        @Override public void onRelease(net.minecraft.client.input.MouseButtonEvent event) {
+            super.onRelease(event);
+            Config.save();
+        }
+    }
+
+    /** Held Ghostwright book (in ghost mode, or ghost blocks shown): the renderer draws its cells instead of the slot. */
     static Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> preview;
     private static Object previewOf; // book content component; immutable, so identity tells when it changed
 
     static void tickPreview(Minecraft mc) {
         Object content = null;
-        if (mc.player != null && !GhostMode.active() && Config.INSTANCE.showGhostBlocks) {
+        if (mc.player != null && (GhostMode.active() || Config.INSTANCE.showGhostBlocks)) {
             ItemStack held = mc.player.getMainHandItem();
             content = held.is(Items.WRITTEN_BOOK) ? held.get(DataComponents.WRITTEN_BOOK_CONTENT)
                 : held.is(Items.WRITABLE_BOOK) ? held.get(DataComponents.WRITABLE_BOOK_CONTENT) : null;
@@ -111,6 +127,11 @@ final class GhostBook {
         preview = cells;
         DeletionRenderer.clear();
         for (long section : (cells != null ? cells : GhostLayer.bySection).keySet()) DeletionRenderer.markDirty(section);
+    }
+
+    static boolean valid(ItemStack stack) {
+        List<String> pages = pagesOf(stack);
+        return pages != null && !pages.isEmpty() && pages.get(0).startsWith(HEADER);
     }
 
     private static Component tr(String key, Object... args) {

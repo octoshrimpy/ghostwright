@@ -56,7 +56,6 @@ public final class DeletionRenderer {
     // Color is baked into vertices; read from Config at bake time (configChanged rebakes all, incl. on mode/H toggles).
     static int color;
     private static final float PAD = 0.004f;    // keep lines off the block faces
-    private static final int PLACED_ALPHA = 0x90 << 24;
     private static final int DELETED_ALPHA = 0x20 << 24;
     private static final int FULL_BRIGHT = 0xF000F0; // ponytail: ghosts ignore world light; sampling level light per quad is the upgrade
     private static final int BAKE_SECTIONS_PER_FRAME = 8;
@@ -117,7 +116,7 @@ public final class DeletionRenderer {
     private static boolean inflate;               // ghost replaces a real block: push faces off it so they don't z-fight
     private static final float LIFT = 0.002f;    // blocks each face moves out along its own normal
     private static final BlockQuadOutput BLOCK_OUT = (x, y, z, quad, qi) -> {
-        for (int i = 0; i < 4; i++) qi.setColor(i, qi.getColor(i) & 0xFFFFFF | PLACED_ALPHA);
+        for (int i = 0; i < 4; i++) qi.setColor(i, qi.getColor(i) & 0xFFFFFF | Config.INSTANCE.ghostOpacity << 24);
         qi.setLightCoords(FULL_BRIGHT);
         if (inflate) quad = new BakedQuad(lift(quad, 0), lift(quad, 1), lift(quad, 2), lift(quad, 3),
                 quad.packedUV0(), quad.packedUV1(), quad.packedUV2(), quad.packedUV3(), quad.direction(), quad.materialInfo());
@@ -179,9 +178,9 @@ public final class DeletionRenderer {
             && !(Config.INSTANCE.outlinesOnlyOutsideGhost && GhostMode.active());
     }
 
-    /** In ghost mode the ghost blocks are real local blocks, so boxes only draw outside it. */
+    /** In ghost mode the slot's blocks are real local blocks, so only a held book's preview draws there. */
     private static boolean placements() {
-        return Config.INSTANCE.showGhostBlocks && !GhostMode.active();
+        return GhostBook.preview != null || Config.INSTANCE.showGhostBlocks && !GhostMode.active();
     }
 
     static void clear() {
@@ -335,7 +334,7 @@ public final class DeletionRenderer {
                 if (blockQuads == 0) {
                     // ponytail: states with no block model (beds, banners, shulkers, skulls, fluids) get flat map-color boxes;
                     // upgrade is driving their block-entity renderers (like bakeChest does for chests) into a translucent buffer
-                    color = PLACED_ALPHA | ghost.getMapColor(level, cursor).col;
+                    color = Config.INSTANCE.ghostOpacity << 24 | ghost.getMapColor(level, cursor).col;
                     emitFilled(bb, x - PAD, y - PAD, z - PAD, x + 1 + PAD, y + 1 + PAD, z + 1 + PAD);
                 }
             }
@@ -367,7 +366,7 @@ public final class DeletionRenderer {
         pose.pushPose();
         pose.translate(x, y, z);
         pose.mulPose(ChestRenderer.modelTransformation(s.getValue(ChestBlock.FACING)));
-        model.renderToBuffer(pose, mc.getAtlasManager().get(Sheets.chooseSprite(mat, type)).wrap(cb), FULL_BRIGHT, OverlayTexture.NO_OVERLAY, PLACED_ALPHA | 0xFFFFFF);
+        model.renderToBuffer(pose, mc.getAtlasManager().get(Sheets.chooseSprite(mat, type)).wrap(cb), FULL_BRIGHT, OverlayTexture.NO_OVERLAY, Config.INSTANCE.ghostOpacity << 24 | 0xFFFFFF);
         pose.popPose();
     }
 
