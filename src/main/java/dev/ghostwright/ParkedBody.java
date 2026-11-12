@@ -18,40 +18,40 @@ final class ParkedBody extends RemotePlayer {
     private static int nextId = -0x6757_0000; // ponytail: counts down from here, wraps after ~2^31 spawns
     private final UUID owner;
 
-    private ParkedBody(ClientLevel level, LocalPlayer p, LivingEntity gear) {
-        super(level, p.getGameProfile());
-        owner = p.getUUID();
+    private ParkedBody(ClientLevel level, LocalPlayer player, LivingEntity gear) {
+        super(level, player.getGameProfile());
+        owner = player.getUUID();
         setId(nextId--);
         setUUID(UUID.randomUUID());
         setSilent(true);
-        snapTo(p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot());
-        yHeadRot = yHeadRotO = p.getYHeadRot();
-        yBodyRot = yBodyRotO = p.yBodyRot;
+        snapTo(player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot());
+        yHeadRot = yHeadRotO = player.getYHeadRot();
+        yBodyRot = yBodyRotO = player.yBodyRot;
         setOldPosAndRot();
-        setPose(p.getPose());
-        setShiftKeyDown(p.isShiftKeyDown());
-        for (EquipmentSlot s : EquipmentSlot.values())
-            if (s.getType() == EquipmentSlot.Type.HAND || s.getType() == EquipmentSlot.Type.HUMANOID_ARMOR)
-                setItemSlot(s, gear.getItemBySlot(s).copy());
-        entityData.set(DATA_PLAYER_MODE_CUSTOMISATION, p.getEntityData().get(DATA_PLAYER_MODE_CUSTOMISATION));
-        setMainArm(p.getMainArm());
+        setPose(player.getPose());
+        setShiftKeyDown(player.isShiftKeyDown());
+        for (EquipmentSlot slot : EquipmentSlot.values())
+            if (slot.getType() == EquipmentSlot.Type.HAND || slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR)
+                setItemSlot(slot, gear.getItemBySlot(slot).copy());
+        entityData.set(DATA_PLAYER_MODE_CUSTOMISATION, player.getEntityData().get(DATA_PLAYER_MODE_CUSTOMISATION));
+        setMainArm(player.getMainArm());
     }
 
-    /** Body at p's position and pose, wearing gear's equipment (p itself before the inventory swap). */
-    static ParkedBody spawn(ClientLevel level, LocalPlayer p, LivingEntity gear) {
-        ParkedBody b = new ParkedBody(level, p, gear);
-        level.addEntity(b);
-        return b;
+    /** Body at the player's position and pose, wearing gear's equipment (the player itself before the inventory swap). */
+    static ParkedBody spawn(ClientLevel level, LocalPlayer player, LivingEntity gear) {
+        ParkedBody body = new ParkedBody(level, player, gear);
+        level.addEntity(body);
+        return body;
     }
 
     void remove() {
-        if (level() instanceof ClientLevel l && l.getEntity(getId()) == this) l.removeEntity(getId(), Entity.RemovalReason.DISCARDED);
+        if (level() instanceof ClientLevel clientLevel && clientLevel.getEntity(getId()) == this) clientLevel.removeEntity(getId(), Entity.RemovalReason.DISCARDED);
     }
 
     @Override
     protected PlayerInfo getPlayerInfo() {
-        var c = Minecraft.getInstance().getConnection();
-        return c == null ? null : c.getPlayerInfo(owner);
+        var connection = Minecraft.getInstance().getConnection();
+        return connection == null ? null : connection.getPlayerInfo(owner);
     }
 
     @Override public void tick() {}

@@ -31,37 +31,37 @@ final class GhostInventory {
     private static RegistryOps<Tag> ops;
 
     /** Load lazily (first enter in this world), then put the ghost stacks into the live inventory. */
-    static void applyTo(Minecraft mc, LocalPlayer p) {
-        String k = GhostLayer.serverKey(mc);
+    static void applyTo(Minecraft mc, LocalPlayer player) {
+        String worldKey = GhostLayer.serverKey(mc);
         if (mc.getConnection() != null) ops = mc.getConnection().registryAccess().createSerializationContext(NbtOps.INSTANCE);
-        if (k != null && !k.equals(key)) {
-            key = k;
+        if (worldKey != null && !worldKey.equals(key)) {
+            key = worldKey;
             items = null;
             selected = 0;
             if (Config.INSTANCE.keepGhostInventory) load();
         }
-        Inventory inv = p.getInventory();
-        for (int i = 0; i < inv.getContainerSize(); i++)
-            inv.setItem(i, items != null && i < items.length ? items[i].copy() : ItemStack.EMPTY);
-        inv.setSelectedSlot(Math.clamp(selected, 0, Inventory.getSelectionSize() - 1));
-        p.containerMenu.setCarried(ItemStack.EMPTY);
+        Inventory inventory = player.getInventory();
+        for (int slotIndex = 0; slotIndex < inventory.getContainerSize(); slotIndex++)
+            inventory.setItem(slotIndex, items != null && slotIndex < items.length ? items[slotIndex].copy() : ItemStack.EMPTY);
+        inventory.setSelectedSlot(Math.clamp(selected, 0, Inventory.getSelectionSize() - 1));
+        player.containerMenu.setCarried(ItemStack.EMPTY);
     }
 
     /** Copy the live (ghost) inventory back into memory and to disk. */
-    static void captureFrom(Minecraft mc, LocalPlayer p) {
+    static void captureFrom(Minecraft mc, LocalPlayer player) {
         if (key == null) return;
-        Inventory inv = p.getInventory();
-        items = new ItemStack[inv.getContainerSize()];
-        for (int i = 0; i < items.length; i++) items[i] = inv.getItem(i).copy();
-        selected = inv.getSelectedSlot();
+        Inventory inventory = player.getInventory();
+        items = new ItemStack[inventory.getContainerSize()];
+        for (int slotIndex = 0; slotIndex < items.length; slotIndex++) items[slotIndex] = inventory.getItem(slotIndex).copy();
+        selected = inventory.getSelectedSlot();
         if (Config.INSTANCE.keepGhostInventory) save();
     }
 
     /** Config button: forget this world's ghost inventory (and empty the live one if ghost mode is on). */
     static void clearCurrentWorld(Minecraft mc) {
-        String k = GhostLayer.serverKey(mc);
-        if (k == null) return;
-        key = k;
+        String worldKey = GhostLayer.serverKey(mc);
+        if (worldKey == null) return;
+        key = worldKey;
         items = null;
         selected = 0;
         if (GhostMode.active() && mc.player != null) {
@@ -69,9 +69,9 @@ final class GhostInventory {
             mc.player.containerMenu.setCarried(ItemStack.EMPTY);
         }
         try {
-            Files.deleteIfExists(file(k));
-        } catch (IOException e) {
-            Ghostwright.LOG.warn("Could not delete ghost inventory {}", file(k), e);
+            Files.deleteIfExists(file(worldKey));
+        } catch (IOException exception) {
+            Ghostwright.LOG.warn("Could not delete ghost inventory {}", file(worldKey), exception);
         }
     }
 
@@ -83,41 +83,41 @@ final class GhostInventory {
         selected = 0;
     }
 
-    private static Path file(String k) {
-        return GhostLayer.DIR.resolve(k + ".inv.dat");
+    private static Path file(String worldKey) {
+        return GhostLayer.DIR.resolve(worldKey + ".inv.dat");
     }
 
     private static void load() {
-        Path f = file(key);
-        if (ops == null || !Files.exists(f)) return;
+        Path path = file(key);
+        if (ops == null || !Files.exists(path)) return;
         try {
-            CompoundTag tag = NbtIo.readCompressed(f, NbtAccounter.unlimitedHeap());
+            CompoundTag tag = NbtIo.readCompressed(path, NbtAccounter.unlimitedHeap());
             Tag list = tag.get("items");
             if (list == null) return;
             CODEC.parse(ops, list)
-                .resultOrPartial(err -> Ghostwright.LOG.warn("Ghost inventory {}: {}", f, err))
-                .ifPresent(l -> items = l.toArray(ItemStack[]::new));
+                .resultOrPartial(error -> Ghostwright.LOG.warn("Ghost inventory {}: {}", path, error))
+                .ifPresent(stacks -> items = stacks.toArray(ItemStack[]::new));
             selected = tag.getIntOr("selected", 0);
-        } catch (IOException | RuntimeException e) {
-            Ghostwright.LOG.warn("Could not read ghost inventory {}", f, e);
+        } catch (IOException | RuntimeException exception) {
+            Ghostwright.LOG.warn("Could not read ghost inventory {}", path, exception);
         }
     }
 
     private static void save() {
-        Path f = file(key);
+        Path path = file(key);
         if (ops == null) return;
         try {
             Files.createDirectories(GhostLayer.DIR);
             if (items == null || Arrays.stream(items).allMatch(ItemStack::isEmpty)) {
-                Files.deleteIfExists(f);
+                Files.deleteIfExists(path);
                 return;
             }
             CompoundTag tag = new CompoundTag();
             tag.put("items", CODEC.encodeStart(ops, Arrays.asList(items)).getOrThrow());
             tag.putInt("selected", selected);
-            NbtIo.writeCompressed(tag, f);
-        } catch (IOException | RuntimeException e) {
-            Ghostwright.LOG.warn("Could not write ghost inventory {}", f, e);
+            NbtIo.writeCompressed(tag, path);
+        } catch (IOException | RuntimeException exception) {
+            Ghostwright.LOG.warn("Could not write ghost inventory {}", path, exception);
         }
     }
 }

@@ -39,10 +39,10 @@ sourceSets {
     }
 }
 
-tasks.register('checkGhostPreview', JavaExec) {
+tasks.register('checkGhostModeGuard', JavaExec) {
     dependsOn smokeClasses
     classpath = sourceSets.smoke.runtimeClasspath
-    mainClass = 'dev.ghostwright.GhostPreviewSmoke'
+    mainClass = 'dev.ghostwright.GhostModeGuardSmoke'
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
 }
 
@@ -69,14 +69,14 @@ tasks.register('checkLink', JavaExec) {
 
 tasks.register('checkSoftDeps', JavaExec) {
     dependsOn smokeClasses
-    classpath = sourceSets.smoke.runtimeClasspath.filter { f ->
-        !['axiom', 'buildprint', 'modmenu'].any { f.name.toLowerCase().contains(it) }
+    classpath = sourceSets.smoke.runtimeClasspath.filter { file ->
+        !['axiom', 'buildprint', 'modmenu'].any { file.name.toLowerCase().contains(it) }
     }
     mainClass = 'dev.ghostwright.SoftDepsSmoke'
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
 }
 
-check.dependsOn checkGhostSelection, checkGhostPreview, checkGhostOperations, checkLink, checkSoftDeps
+check.dependsOn checkGhostSelection, checkGhostModeGuard, checkGhostOperations, checkLink, checkSoftDeps
 
 processResources {
     inputs.property 'version', project.version

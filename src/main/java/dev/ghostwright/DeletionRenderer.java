@@ -34,6 +34,7 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.block.AbstractChestBlock;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.CopperChestBlock;
 import net.minecraft.world.level.block.EnderChestBlock;
@@ -53,7 +54,7 @@ import net.minecraft.client.resources.model.geometry.BakedQuad;
  * (deletion change, block update, chunk load). The frame path only culls, sorts and draws.
  */
 public final class DeletionRenderer {
-    // Color is baked into vertices; read from Config at bake time (configChanged rebakes all, incl. on mode/H toggles).
+    // Color is baked into vertices; read from Config at bake time (configChanged rebakes all, including on mode and toggle changes).
     static int color;
     private static final float PAD = 0.004f;    // keep lines off the block faces
     private static final int DELETED_ALPHA = 0x20 << 24;
@@ -75,19 +76,19 @@ public final class DeletionRenderer {
 
         Mesh(long section) {
             this.section = section;
-            int x = SectionPos.sectionToBlockCoord(SectionPos.x(section));
-            int y = SectionPos.sectionToBlockCoord(SectionPos.y(section));
-            int z = SectionPos.sectionToBlockCoord(SectionPos.z(section));
-            box = new AABB(x, y, z, x + 16, y + 16, z + 16);
-            cx = x + 8; cy = y + 8; cz = z + 8;
+            int minX = SectionPos.sectionToBlockCoord(SectionPos.x(section));
+            int minY = SectionPos.sectionToBlockCoord(SectionPos.y(section));
+            int minZ = SectionPos.sectionToBlockCoord(SectionPos.z(section));
+            box = new AABB(minX, minY, minZ, minX + 16, minY + 16, minZ + 16);
+            cx = minX + 8; cy = minY + 8; cz = minZ + 8;
         }
 
         void free() {
-            for (int i = 0; i < 3; i++) {
-                if (buf[i] != null) buf[i].close();
-                buf[i] = null;
-                info[i] = null;
-                indexCount[i] = 0;
+            for (int layer = 0; layer < 3; layer++) {
+                if (buf[layer] != null) buf[layer].close();
+                buf[layer] = null;
+                info[layer] = null;
+                indexCount[layer] = 0;
             }
             boxes = 0;
         }
@@ -103,8 +104,8 @@ public final class DeletionRenderer {
     static final float LAYER_SCALE = 1 - 1 / 4096f;
 
     static Matrix4f view(Matrix4f out, Matrix4f rot, float tx, float ty, float tz, boolean layered) {
-        float k = layered ? LAYER_SCALE : 1;
-        return out.set(rot).translate(tx * k, ty * k, tz * k);
+        float scale = layered ? LAYER_SCALE : 1;
+        return out.set(rot).translate(tx * scale, ty * scale, tz * scale);
     }
     private static final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
     private static final ByteBufferBuilder[] bytes = new ByteBufferBuilder[3];
@@ -115,64 +116,60 @@ public final class DeletionRenderer {
     private static int blockQuads;
     private static boolean inflate;               // ghost replaces a real block: push faces off it so they don't z-fight
     private static final float LIFT = 0.002f;    // blocks each face moves out along its own normal
-    private static final BlockQuadOutput BLOCK_OUT = (x, y, z, quad, qi) -> {
-        for (int i = 0; i < 4; i++) qi.setColor(i, qi.getColor(i) & 0xFFFFFF | Config.INSTANCE.ghostOpacity << 24);
-        qi.setLightCoords(FULL_BRIGHT);
+    private static final BlockQuadOutput BLOCK_OUT = (blockX, blockY, blockZ, quad, quadInfo) -> {
+        for (int corner = 0; corner < 4; corner++) quadInfo.setColor(corner, quadInfo.getColor(corner) & 0xFFFFFF | Config.INSTANCE.ghostOpacity << 24);
+        quadInfo.setLightCoords(FULL_BRIGHT);
         if (inflate) quad = new BakedQuad(lift(quad, 0), lift(quad, 1), lift(quad, 2), lift(quad, 3),
                 quad.packedUV0(), quad.packedUV1(), quad.packedUV2(), quad.packedUV3(), quad.direction(), quad.materialInfo());
-        blockBuilder.putBlockBakedQuad(x, y, z, quad, qi);
+        blockBuilder.putBlockBakedQuad(blockX, blockY, blockZ, quad, quadInfo);
         blockQuads++;
     };
     private static int anchorX, anchorY, anchorZ;
 
-    /** Vertex i moved LIFT along the quad's face normal: a constant offset, independent of where the face sits. */
-    static Vector3f lift(BakedQuad q, int i) {
-        return new Vector3f(q.direction().getUnitVec3f()).mul(LIFT).add(q.position(i));
+    /** Vertex {@code corner} moved LIFT along the quad's face normal: a constant offset, independent of where the face sits. */
+    static Vector3f lift(BakedQuad quad, int corner) {
+        return new Vector3f(quad.direction().getUnitVec3f()).mul(LIFT).add(quad.position(corner));
     }
 
     static void markDirty(long section) {
-        Mesh m = meshes.get(section);
-        if (m == null) {
-            m = new Mesh(section);
-            meshes.put(section, m);
-            list.add(m);
+        Mesh mesh = meshes.get(section);
+        if (mesh == null) {
+            mesh = new Mesh(section);
+            meshes.put(section, mesh);
+            list.add(mesh);
             dirtyCount++;
-        } else if (!m.dirty) {
-            m.dirty = true;
-            dirtyCount++;
+        } else {
+            markMeshDirty(mesh);
         }
+    }
+
+    private static void markMeshDirty(Mesh mesh) {
+        if (mesh.dirty) return;
+        mesh.dirty = true;
+        dirtyCount++;
     }
 
     /** ClientLevel block change hook: one hash lookup, nothing else. */
     public static void blockChanged(BlockPos pos) {
         if (meshes.isEmpty()) return;
-        Mesh m = meshes.get(SectionPos.blockToSection(pos.asLong()));
-        if (m != null && !m.dirty) {
-            m.dirty = true;
-            dirtyCount++;
-        }
+        Mesh mesh = meshes.get(SectionPos.blockToSection(pos.asLong()));
+        if (mesh != null) markMeshDirty(mesh);
     }
 
     static void chunkLoaded(ClientLevel level, int cx, int cz) {
         if (meshes.isEmpty()) return;
         for (int sy = level.getMinSectionY(); sy <= level.getMaxSectionY(); sy++) {
-            Mesh m = meshes.get(SectionPos.asLong(cx, sy, cz));
-            if (m != null && !m.dirty) {
-                m.dirty = true;
-                dirtyCount++;
-            }
+            Mesh mesh = meshes.get(SectionPos.asLong(cx, sy, cz));
+            if (mesh != null) markMeshDirty(mesh);
         }
     }
 
     /** Color changed: every mesh is stale. */
     static void configChanged() {
-        for (int i = 0; i < list.size(); i++) {
-            Mesh m = list.get(i);
-            if (!m.dirty) { m.dirty = true; dirtyCount++; }
-        }
+        for (Mesh mesh : list) markMeshDirty(mesh);
     }
 
-    // Deletions follow H like placements; by default only outside ghost mode, where the deleted blocks are hidden as local air. A held book always shows its own.
+    // Deletions follow the show-ghost-blocks toggle like placements; by default only outside ghost mode, where the deleted blocks are hidden as local air. A held book always shows its own.
     private static boolean outlines() {
         return GhostBook.preview != null || Config.INSTANCE.showDeletionOutlines && Config.INSTANCE.showGhostBlocks
             && !(Config.INSTANCE.outlinesOnlyOutsideGhost && GhostMode.active());
@@ -184,7 +181,7 @@ public final class DeletionRenderer {
     }
 
     static void clear() {
-        for (Mesh m : list) m.free();
+        for (Mesh mesh : list) mesh.free();
         meshes.clear();
         list.clear();
         dirtyCount = 0;
@@ -205,10 +202,7 @@ public final class DeletionRenderer {
         int az = Math.floorDiv((int) Math.floor(pz), ANCHOR_GRID) * ANCHOR_GRID;
         if (ax != anchorX || ay != anchorY || az != anchorZ) {
             anchorX = ax; anchorY = ay; anchorZ = az;
-            for (int i = 0; i < list.size(); i++) {
-                Mesh m = list.get(i);
-                if (!m.dirty) { m.dirty = true; dirtyCount++; }
-            }
+            for (Mesh mesh : list) markMeshDirty(mesh);
         }
 
         if (dirtyCount > 0) bakeNearest(level, px, py, pz, maxDistSq);
@@ -216,21 +210,21 @@ public final class DeletionRenderer {
         // Cull whole sections, then sort the survivors by distance (index packed into the low bits).
         Frustum frustum = cam.cullFrustum;
         if (order.length < list.size()) order = new long[Integer.highestOneBit(list.size()) << 1];
-        int n = 0;
-        for (int i = 0; i < list.size(); i++) {
-            Mesh m = list.get(i);
-            if (m.buf[0] == null && m.buf[1] == null && m.buf[2] == null) continue;
-            double dx = m.cx - px, dy = m.cy - py, dz = m.cz - pz;
-            double d = dx * dx + dy * dy + dz * dz;
-            if (d > maxDistSq || !frustum.isVisible(m.box)) continue;
-            order[n++] = ((long) d << 24) | i;
+        int visibleCount = 0;
+        for (int meshIndex = 0; meshIndex < list.size(); meshIndex++) {
+            Mesh mesh = list.get(meshIndex);
+            if (mesh.buf[0] == null && mesh.buf[1] == null && mesh.buf[2] == null) continue;
+            double dx = mesh.cx - px, dy = mesh.cy - py, dz = mesh.cz - pz;
+            double distanceSq = dx * dx + dy * dy + dz * dz;
+            if (distanceSq > maxDistSq || !frustum.isVisible(mesh.box)) continue;
+            order[visibleCount++] = ((long) distanceSq << 24) | meshIndex;
         }
-        if (n == 0) return;
-        Arrays.sort(order, 0, n);
+        if (visibleCount == 0) return;
+        Arrays.sort(order, 0, visibleCount);
 
         RenderSystem.AutoStorageIndexBuffer seq = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
         int maxIndex = 0;
-        for (int k = 0; k < n; k++) for (int l : list.get((int) (order[k] & 0xFFFFFF)).indexCount) maxIndex = Math.max(maxIndex, l);
+        for (int sorted = 0; sorted < visibleCount; sorted++) for (int count : list.get((int) (order[sorted] & 0xFFFFFF)).indexCount) maxIndex = Math.max(maxIndex, count);
         GpuBuffer index = seq.getBuffer(maxIndex);
 
         float tx = (float) (anchorX - px), ty = (float) (anchorY - py), tz = (float) (anchorZ - pz);
@@ -246,17 +240,17 @@ public final class DeletionRenderer {
             var target = Minecraft.getInstance().gameRenderer.mainRenderTarget();
             try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
                     LABEL, target.getColorTextureView(), Optional.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
-                int drawn = 0, cnt = 0;
-                while (cnt < n && drawn < cfg.maxBoxes) drawn += list.get((int) (order[cnt++] & 0xFFFFFF)).boxes;
-                for (int k = cnt - 1; k >= 0; k--) {
-                    Mesh m = list.get((int) (order[k] & 0xFFFFFF));
-                    for (int l = 0; l < 3; l++) {
-                        if (m.buf[l] == null) continue;
-                        if (m.info[l] == null || m.infoIndex[l] != index) {
-                            m.info[l] = new StagedVertexBuffer.ExecuteInfo(m.buf[l], index, seq.type(), 0, 0, m.indexCount[l], PrimitiveTopology.QUADS);
-                            m.infoIndex[l] = index;
+                int drawn = 0, drawCount = 0;
+                while (drawCount < visibleCount && drawn < cfg.maxBoxes) drawn += list.get((int) (order[drawCount++] & 0xFFFFFF)).boxes;
+                for (int sorted = drawCount - 1; sorted >= 0; sorted--) {
+                    Mesh mesh = list.get((int) (order[sorted] & 0xFFFFFF));
+                    for (int layer = 0; layer < 3; layer++) {
+                        if (mesh.buf[layer] == null) continue;
+                        if (mesh.info[layer] == null || mesh.infoIndex[layer] != index) {
+                            mesh.info[layer] = new StagedVertexBuffer.ExecuteInfo(mesh.buf[layer], index, seq.type(), 0, 0, mesh.indexCount[layer], PrimitiveTopology.QUADS);
+                            mesh.infoIndex[layer] = index;
                         }
-                        prepared[l].drawFromBuffer(m.info[l], pass);
+                        prepared[layer].drawFromBuffer(mesh.info[layer], pass);
                     }
                 }
             }
@@ -270,20 +264,20 @@ public final class DeletionRenderer {
         long start = System.nanoTime(), budget = (long) (Config.INSTANCE.bakeBudgetMs * 1_000_000L);
         for (int done = 0; done < BAKE_SECTIONS_PER_FRAME && dirtyCount > 0; done++) {
             int best = -1;
-            double bestD = Double.MAX_VALUE;
-            for (int i = 0; i < list.size(); i++) {
-                Mesh m = list.get(i);
-                if (!m.dirty) continue;
-                double dx = m.cx - px, dy = m.cy - py, dz = m.cz - pz;
-                double d = dx * dx + dy * dy + dz * dz;
-                if (d < bestD) { bestD = d; best = i; }
+            double bestDistanceSq = Double.MAX_VALUE;
+            for (int meshIndex = 0; meshIndex < list.size(); meshIndex++) {
+                Mesh candidate = list.get(meshIndex);
+                if (!candidate.dirty) continue;
+                double dx = candidate.cx - px, dy = candidate.cy - py, dz = candidate.cz - pz;
+                double distanceSq = dx * dx + dy * dy + dz * dz;
+                if (distanceSq < bestDistanceSq) { bestDistanceSq = distanceSq; best = meshIndex; }
             }
             if (best < 0) { dirtyCount = 0; return; }
-            Mesh m = list.get(best);
-            m.dirty = false;
+            Mesh mesh = list.get(best);
+            mesh.dirty = false;
             dirtyCount--;
-            if (!bake(level, m)) {
-                meshes.remove(m.section);
+            if (!bake(level, mesh)) {
+                meshes.remove(mesh.section);
                 int last = list.size() - 1;
                 list.set(best, list.get(last));
                 list.remove(last);
@@ -293,14 +287,14 @@ public final class DeletionRenderer {
     }
 
     /** @return false when the section has no ghost edits left and the mesh should be dropped. */
-    private static boolean bake(ClientLevel level, Mesh m) {
-        m.free();
-        Long2ObjectOpenHashMap<BlockState> cells = (GhostBook.preview != null ? GhostBook.preview : GhostLayer.bySection).get(m.section);
+    private static boolean bake(ClientLevel level, Mesh mesh) {
+        mesh.free();
+        Long2ObjectOpenHashMap<BlockState> cells = (GhostBook.preview != null ? GhostBook.preview : GhostLayer.bySection).get(mesh.section);
         if (cells == null) return false;
         // Unloaded chunk: draw nothing for now; the chunk-load hook marks it dirty again.
-        if (!level.hasChunk(SectionPos.x(m.section), SectionPos.z(m.section))) return true;
+        if (!level.hasChunk(SectionPos.x(mesh.section), SectionPos.z(mesh.section))) return true;
         BufferBuilder[] bbs = new BufferBuilder[3];
-        for (int i = 0; i < 3; i++) if (bytes[i] == null) bytes[i] = new ByteBufferBuilder(1 << 16);
+        for (int layer = 0; layer < 3; layer++) if (bytes[layer] == null) bytes[layer] = new ByteBufferBuilder(1 << 16);
         BufferBuilder bb = bbs[0] = new BufferBuilder(bytes[0], PrimitiveTopology.QUADS, RenderTypes.debugFilledBox().format());
         blockBuilder = bbs[1] = new BufferBuilder(bytes[1], PrimitiveTopology.QUADS, RenderTypes.translucentMovingBlock().format());
         BufferBuilder chestBuilder = bbs[2] = new BufferBuilder(bytes[2], PrimitiveTopology.QUADS,
@@ -310,84 +304,84 @@ public final class DeletionRenderer {
         int outlineColor = Config.INSTANCE.outlineColor;
         boolean outlines = outlines(), placements = placements();
         for (var it = cells.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
-            Long2ObjectMap.Entry<BlockState> e = it.next();
-            BlockState ghost = e.getValue();
+            Long2ObjectMap.Entry<BlockState> entry = it.next();
+            BlockState ghost = entry.getValue();
             boolean deletion = ghost.isAir();
             if (deletion ? !outlines : !placements) continue;
-            long packed = e.getLongKey();
+            long packed = entry.getLongKey();
             cursor.set(packed);
             BlockState real = GhostLayer.realState(level, cursor, packed);
             if (real == ghost) continue; // real world already matches
-            float x = cursor.getX() - anchorX, y = cursor.getY() - anchorY, z = cursor.getZ() - anchorZ;
+            float blockX = cursor.getX() - anchorX, blockY = cursor.getY() - anchorY, blockZ = cursor.getZ() - anchorZ;
             if (deletion) {
                 // quad() emits both windings and the box shows front+back faces: ~4 alpha layers stack, so keep this low
                 color = DELETED_ALPHA | outlineColor & 0xFFFFFF;
-                emitFilled(bb, x - PAD, y - PAD, z - PAD, x + 1 + PAD, y + 1 + PAD, z + 1 + PAD);
+                emitFilled(bb, blockX - PAD, blockY - PAD, blockZ - PAD, blockX + 1 + PAD, blockY + 1 + PAD, blockZ + 1 + PAD);
             }
-            else if (ghost.getBlock() instanceof AbstractChestBlock<?>) bakeChest(chestBuilder, ghost, x, y, z);
+            else if (ghost.getBlock() instanceof AbstractChestBlock<?>) bakeChest(chestBuilder, ghost, blockX, blockY, blockZ);
             else {
                 blockQuads = 0;
                 inflate = !real.isAir();
                 if (blockRenderer == null) blockRenderer = new ModelBlockRenderer(false, true, Minecraft.getInstance().getBlockColors());
                 // Exact BlockState model; face culling checks the real world only, so touching ghosts both draw their shared faces.
-                blockRenderer.tesselateBlock(BLOCK_OUT, x, y, z, level, cursor, ghost, models.get(ghost), ghost.getSeed(cursor));
+                blockRenderer.tesselateBlock(BLOCK_OUT, blockX, blockY, blockZ, level, cursor, ghost, models.get(ghost), ghost.getSeed(cursor));
                 if (blockQuads == 0) {
                     // ponytail: states with no block model (beds, banners, shulkers, skulls, fluids) get flat map-color boxes;
                     // upgrade is driving their block-entity renderers (like bakeChest does for chests) into a translucent buffer
                     color = Config.INSTANCE.ghostOpacity << 24 | ghost.getMapColor(level, cursor).col;
-                    emitFilled(bb, x - PAD, y - PAD, z - PAD, x + 1 + PAD, y + 1 + PAD, z + 1 + PAD);
+                    emitFilled(bb, blockX - PAD, blockY - PAD, blockZ - PAD, blockX + 1 + PAD, blockY + 1 + PAD, blockZ + 1 + PAD);
                 }
             }
             boxes++;
         }
-        m.boxes = boxes;
-        for (int i = 0; i < 3; i++) {
-            try (MeshData mesh = bbs[i].build()) {
-                if (mesh == null) continue;
-                m.indexCount[i] = mesh.drawState().indexCount();
-                m.buf[i] = RenderSystem.getDevice().createBuffer(LABEL, GpuBuffer.USAGE_VERTEX, mesh.vertexBuffer());
+        mesh.boxes = boxes;
+        for (int layer = 0; layer < 3; layer++) {
+            try (MeshData built = bbs[layer].build()) {
+                if (built == null) continue;
+                mesh.indexCount[layer] = built.drawState().indexCount();
+                mesh.buf[layer] = RenderSystem.getDevice().createBuffer(LABEL, GpuBuffer.USAGE_VERTEX, built.vertexBuffer());
             }
         }
         return true;
     }
 
     /** Chests have an empty block model and are drawn by their entity renderer, so bake the same ChestModel closed, translucent. */
-    private static void bakeChest(BufferBuilder cb, BlockState s, float x, float y, float z) {
-        ChestType type = s.hasProperty(ChestBlock.TYPE) ? s.getValue(ChestBlock.TYPE) : ChestType.SINGLE;
+    private static void bakeChest(BufferBuilder chestBuilder, BlockState state, float blockX, float blockY, float blockZ) {
+        ChestType type = state.hasProperty(ChestBlock.TYPE) ? state.getValue(ChestBlock.TYPE) : ChestType.SINGLE;
         Minecraft mc = Minecraft.getInstance();
         ChestModel model = chestModels[type.ordinal()];
         if (model == null) model = chestModels[type.ordinal()] = new ChestModel(mc.getEntityModels().bakeLayer(ChestRenderer.LAYERS.select(type)));
         model.setupAnim(0f);
-        var b = s.getBlock();
+        Block block = state.getBlock();
         // ponytail: christmas texture ignored; ChestRenderer.xmasTextures() is the hook
-        ChestMaterialType mat = b instanceof CopperChestBlock c ? ChestMaterialType.valueOf("COPPER_" + c.getState().name())
-                : b instanceof EnderChestBlock ? ChestMaterialType.ENDER_CHEST
-                : b instanceof TrappedChestBlock ? ChestMaterialType.TRAPPED : ChestMaterialType.REGULAR;
+        ChestMaterialType material = block instanceof CopperChestBlock copperChest ? ChestMaterialType.valueOf("COPPER_" + copperChest.getState().name())
+                : block instanceof EnderChestBlock ? ChestMaterialType.ENDER_CHEST
+                : block instanceof TrappedChestBlock ? ChestMaterialType.TRAPPED : ChestMaterialType.REGULAR;
         pose.pushPose();
-        pose.translate(x, y, z);
-        pose.mulPose(ChestRenderer.modelTransformation(s.getValue(ChestBlock.FACING)));
-        model.renderToBuffer(pose, mc.getAtlasManager().get(Sheets.chooseSprite(mat, type)).wrap(cb), FULL_BRIGHT, OverlayTexture.NO_OVERLAY, Config.INSTANCE.ghostOpacity << 24 | 0xFFFFFF);
+        pose.translate(blockX, blockY, blockZ);
+        pose.mulPose(ChestRenderer.modelTransformation(state.getValue(ChestBlock.FACING)));
+        model.renderToBuffer(pose, mc.getAtlasManager().get(Sheets.chooseSprite(material, type)).wrap(chestBuilder), FULL_BRIGHT, OverlayTexture.NO_OVERLAY, Config.INSTANCE.ghostOpacity << 24 | 0xFFFFFF);
         pose.popPose();
     }
 
-    static void emitFilled(VertexConsumer c, float x0, float y0, float z0, float x1, float y1, float z1) {
-        quad(c, x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0);
-        quad(c, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1);
-        quad(c, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1);
-        quad(c, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1);
-        quad(c, x0, y0, z0, x0, y1, z0, x0, y1, z1, x0, y0, z1);
-        quad(c, x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1);
+    static void emitFilled(VertexConsumer consumer, float x0, float y0, float z0, float x1, float y1, float z1) {
+        quad(consumer, x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0);
+        quad(consumer, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1);
+        quad(consumer, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1);
+        quad(consumer, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1);
+        quad(consumer, x0, y0, z0, x0, y1, z0, x0, y1, z1, x0, y0, z1);
+        quad(consumer, x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1);
     }
 
-    private static void quad(VertexConsumer c, float ax, float ay, float az, float bx, float by, float bz,
+    private static void quad(VertexConsumer consumer, float ax, float ay, float az, float bx, float by, float bz,
                              float cx, float cy, float cz, float dx, float dy, float dz) {
-        c.addVertex(ax, ay, az).setColor(color);
-        c.addVertex(bx, by, bz).setColor(color);
-        c.addVertex(cx, cy, cz).setColor(color);
-        c.addVertex(dx, dy, dz).setColor(color);
-        c.addVertex(dx, dy, dz).setColor(color);
-        c.addVertex(cx, cy, cz).setColor(color);
-        c.addVertex(bx, by, bz).setColor(color);
-        c.addVertex(ax, ay, az).setColor(color);
+        consumer.addVertex(ax, ay, az).setColor(color);
+        consumer.addVertex(bx, by, bz).setColor(color);
+        consumer.addVertex(cx, cy, cz).setColor(color);
+        consumer.addVertex(dx, dy, dz).setColor(color);
+        consumer.addVertex(dx, dy, dz).setColor(color);
+        consumer.addVertex(cx, cy, cz).setColor(color);
+        consumer.addVertex(bx, by, bz).setColor(color);
+        consumer.addVertex(ax, ay, az).setColor(color);
     }
 }

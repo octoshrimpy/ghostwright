@@ -20,7 +20,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
 
-/** Alt-held HUD list of the items the current ghost layer still needs, against the real inventory. */
+/** Hold-to-show HUD list (the materials key, M by default) of the items the current ghost layer still needs, against the real inventory. */
 final class Materials {
     record Row(Item item, int need, int have) {}
 
@@ -32,10 +32,10 @@ final class Materials {
     static Object2IntMap<Item> needed(Iterable<? extends Long2ObjectMap<BlockState>> sections, LongFunction<BlockState> real) {
         Object2IntMap<Item> need = new Object2IntLinkedOpenHashMap<>();
         for (Long2ObjectMap<BlockState> cells : sections)
-            for (var e : cells.long2ObjectEntrySet()) {
-                BlockState s = e.getValue();
-                Item item = s.getBlock().asItem();
-                if (s.isAir() || item == Items.AIR || real.apply(e.getLongKey()) == s) continue;
+            for (var entry : cells.long2ObjectEntrySet()) {
+                BlockState state = entry.getValue();
+                Item item = state.getBlock().asItem();
+                if (state.isAir() || item == Items.AIR || real.apply(entry.getLongKey()) == state) continue;
                 need.mergeInt(item, 1, Integer::sum);
             }
         return need;
@@ -43,19 +43,19 @@ final class Materials {
 
     /** Rows sorted by need descending. */
     static List<Row> rows(Object2IntMap<Item> need, ItemStack[] inventory) {
-        ArrayList<Row> out = new ArrayList<>();
-        for (var e : need.object2IntEntrySet()) {
+        ArrayList<Row> result = new ArrayList<>();
+        for (var entry : need.object2IntEntrySet()) {
             int have = 0;
-            for (ItemStack s : inventory) if (s.is(e.getKey())) have += s.getCount();
-            out.add(new Row(e.getKey(), e.getIntValue(), have));
+            for (ItemStack stack : inventory) if (stack.is(entry.getKey())) have += stack.getCount();
+            result.add(new Row(entry.getKey(), entry.getIntValue(), have));
         }
-        out.sort(Comparator.comparingInt(Row::need).reversed());
-        return out;
+        result.sort(Comparator.comparingInt(Row::need).reversed());
+        return result;
     }
 
-    static void init(KeyMapping k) {
-        key = k;
-        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("ghostwright", "materials"), (g, tick) -> draw(g));
+    static void init(KeyMapping materialsKey) {
+        key = materialsKey;
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("ghostwright", "materials"), (graphics, tickCounter) -> draw(graphics));
     }
 
     static void tick(Minecraft mc) {
@@ -66,30 +66,30 @@ final class Materials {
         }
         if (timer-- > 0) return;
         timer = 10;
-        // ponytail: rescans the whole layer every 10 ticks while Alt is held; cache per layer change if huge layers stutter
+        // ponytail: rescans the whole layer every 10 ticks while the key is held; cache per layer change if huge layers stutter
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         rows = rows(needed(GhostLayer.bySection.values(), packed -> GhostLayer.realState(mc.level, cursor.set(packed), packed)),
             GhostMode.realInventory(mc.player));
     }
 
-    private static void draw(GuiGraphicsExtractor g) {
+    private static void draw(GuiGraphicsExtractor graphics) {
         if (rows.isEmpty()) return;
         Font font = Minecraft.getInstance().font;
-        int h = font.lineHeight + 9, max = Math.max(1, (g.guiHeight() - 40) / h - 1);
-        int shown = rows.size() > max ? max - 1 : rows.size();
+        int rowHeight = font.lineHeight + 9, maxRows = Math.max(1, (graphics.guiHeight() - 40) / rowHeight - 1);
+        int shown = rows.size() > maxRows ? maxRows - 1 : rows.size();
         int width = 0;
-        for (int i = 0; i < shown; i++) width = Math.max(width, font.width(label(rows.get(i))));
-        int x = 6, y = 20;
-        g.fill(x - 3, y - 3, x + width + 26, y + (shown + (shown < rows.size() ? 1 : 0)) * h, 0xA0000000);
-        for (int i = 0; i < shown; i++, y += h) {
-            Row r = rows.get(i);
-            g.item(r.item.getDefaultInstance(), x, y);
-            g.text(font, label(r), x + 20, y + 4, r.have >= r.need ? 0xFF55FF55 : 0xFFFF5555);
+        for (int index = 0; index < shown; index++) width = Math.max(width, font.width(label(rows.get(index))));
+        int hudX = 6, hudY = 20;
+        graphics.fill(hudX - 3, hudY - 3, hudX + width + 26, hudY + (shown + (shown < rows.size() ? 1 : 0)) * rowHeight, 0xA0000000);
+        for (int index = 0; index < shown; index++, hudY += rowHeight) {
+            Row row = rows.get(index);
+            graphics.item(row.item.getDefaultInstance(), hudX, hudY);
+            graphics.text(font, label(row), hudX + 20, hudY + 4, row.have >= row.need ? 0xFF55FF55 : 0xFFFF5555);
         }
-        if (shown < rows.size()) g.text(font, Component.translatable("ghostwright.materials.more", rows.size() - shown), x + 20, y + 4, 0xFFAAAAAA);
+        if (shown < rows.size()) graphics.text(font, Component.translatable("ghostwright.materials.more", rows.size() - shown), hudX + 20, hudY + 4, 0xFFAAAAAA);
     }
 
-    private static Component label(Row r) {
-        return Component.translatable("ghostwright.materials.row", r.item.getName(r.item.getDefaultInstance()), r.have, r.need);
+    private static Component label(Row row) {
+        return Component.translatable("ghostwright.materials.row", row.item.getName(row.item.getDefaultInstance()), row.have, row.need);
     }
 }

@@ -30,36 +30,36 @@ public final class LocalChunkData {
      * @param entitiesInSections also return every block entity inside the requested sections
      */
     public static void answer(LongSet blockEntities, LongSet sections, boolean entitiesInSections, ChunkDataConsumer consumer) {
-        Long2ObjectOpenHashMap<CompressedBlockEntity> bes = new Long2ObjectOpenHashMap<>();
+        Long2ObjectOpenHashMap<CompressedBlockEntity> blockEntityData = new Long2ObjectOpenHashMap<>();
         Long2ObjectOpenHashMap<PalettedContainer<BlockState>> states = new Long2ObjectOpenHashMap<>();
         try {
             ClientLevel level = Minecraft.getInstance().level;
-            if (level != null) collect(level, blockEntities, sections, entitiesInSections, bes, states);
-        } catch (LinkageError | RuntimeException e) {
+            if (level != null) collect(level, blockEntities, sections, entitiesInSections, blockEntityData, states);
+        } catch (LinkageError | RuntimeException exception) {
             // Axiom/Minecraft internals changed: still complete the request so the tool doesn't wait for a reply
             // that will never come.
-            Ghostwright.LOG.warn("Could not read chunk data for Axiom; answering with nothing", e);
-            bes.clear();
+            Ghostwright.LOG.warn("Could not read chunk data for Axiom; answering with nothing", exception);
+            blockEntityData.clear();
             states.clear();
         }
-        consumer.accept(bes, states);
+        consumer.accept(blockEntityData, states);
     }
 
     private static void collect(ClientLevel level, LongSet blockEntities, LongSet sections, boolean entitiesInSections,
-                                Long2ObjectMap<CompressedBlockEntity> bes, Long2ObjectMap<PalettedContainer<BlockState>> states) {
+                                Long2ObjectMap<CompressedBlockEntity> blockEntityData, Long2ObjectMap<PalettedContainer<BlockState>> states) {
         ByteArrayOutputStream scratch = new ByteArrayOutputStream();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (LongIterator it = blockEntities.iterator(); it.hasNext(); ) {
-            long packed = it.nextLong();
-            BlockEntity be = level.getBlockEntity(pos.set(packed));
-            if (be != null) bes.put(packed, CompressedBlockEntity.compress(be.saveWithoutMetadata(level.registryAccess()), scratch));
+        for (LongIterator iterator = blockEntities.iterator(); iterator.hasNext(); ) {
+            long packed = iterator.nextLong();
+            BlockEntity blockEntity = level.getBlockEntity(pos.set(packed));
+            if (blockEntity != null) blockEntityData.put(packed, CompressedBlockEntity.compress(blockEntity.saveWithoutMetadata(level.registryAccess()), scratch));
         }
-        for (LongIterator it = sections.iterator(); it.hasNext(); ) {
-            long key = it.nextLong();
-            int sx = BlockPos.getX(key), sy = BlockPos.getY(key), sz = BlockPos.getZ(key);
-            if (!level.hasChunk(sx, sz)) continue;
-            LevelChunk chunk = level.getChunk(sx, sz);
-            int index = chunk.getSectionIndexFromSectionY(sy);
+        for (LongIterator iterator = sections.iterator(); iterator.hasNext(); ) {
+            long key = iterator.nextLong();
+            int sectionX = BlockPos.getX(key), sectionY = BlockPos.getY(key), sectionZ = BlockPos.getZ(key);
+            if (!level.hasChunk(sectionX, sectionZ)) continue;
+            LevelChunk chunk = level.getChunk(sectionX, sectionZ);
+            int index = chunk.getSectionIndexFromSectionY(sectionY);
             if (index < 0 || index >= chunk.getSectionsCount()) continue;
             LevelChunkSection section = chunk.getSection(index);
             if (section.hasOnlyAir()) {
@@ -69,11 +69,11 @@ public final class LocalChunkData {
             PalettedContainer<BlockState> container = section.getStates();
             states.put(key, container.copy());
             if (!entitiesInSections || !section.maybeHas(BlockState::hasBlockEntity)) continue;
-            for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
-                if (!container.get(x, y, z).hasBlockEntity()) continue;
-                pos.set(sx * 16 + x, sy * 16 + y, sz * 16 + z);
-                BlockEntity be = chunk.getBlockEntity(pos);
-                if (be != null) bes.put(pos.asLong(), CompressedBlockEntity.compress(be.saveWithoutMetadata(level.registryAccess()), scratch));
+            for (int localY = 0; localY < 16; localY++) for (int localZ = 0; localZ < 16; localZ++) for (int localX = 0; localX < 16; localX++) {
+                if (!container.get(localX, localY, localZ).hasBlockEntity()) continue;
+                pos.set(sectionX * 16 + localX, sectionY * 16 + localY, sectionZ * 16 + localZ);
+                BlockEntity blockEntity = chunk.getBlockEntity(pos);
+                if (blockEntity != null) blockEntityData.put(pos.asLong(), CompressedBlockEntity.compress(blockEntity.saveWithoutMetadata(level.registryAccess()), scratch));
             }
         }
     }

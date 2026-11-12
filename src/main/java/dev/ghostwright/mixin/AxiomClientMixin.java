@@ -18,8 +18,8 @@ abstract class AxiomClientMixin {
     private static void ghostwright$active(GameType type, CallbackInfoReturnable<Boolean> cir) {
         // Local mode only: CREATIVE normally, SPECTATOR while the editor UI is open.
         if (GhostMode.active()) {
-            var gm = Minecraft.getInstance().gameMode;
-            cir.setReturnValue(gm != null && gm.getPlayerMode() == type);
+            var gameMode = Minecraft.getInstance().gameMode;
+            cir.setReturnValue(gameMode != null && gameMode.getPlayerMode() == type);
         }
     }
 

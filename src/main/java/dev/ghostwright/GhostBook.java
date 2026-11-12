@@ -4,13 +4,19 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
+import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.BookEditScreen;
+import net.minecraft.client.gui.screens.inventory.BookViewScreen;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
@@ -35,8 +41,8 @@ final class GhostBook {
         }
         String payload = HEADER + Base64.getEncoder().encodeToString(bytes.toByteArray());
         List<String> pages = new ArrayList<>();
-        for (int i = 0; i < payload.length(); i += MAX_PAGE_LENGTH)
-            pages.add(payload.substring(i, Math.min(payload.length(), i + MAX_PAGE_LENGTH)));
+        for (int start = 0; start < payload.length(); start += MAX_PAGE_LENGTH)
+            pages.add(payload.substring(start, Math.min(payload.length(), start + MAX_PAGE_LENGTH)));
         return pages;
     }
 
@@ -58,36 +64,35 @@ final class GhostBook {
         if (stack.is(Items.WRITTEN_BOOK)) {
             var content = stack.get(DataComponents.WRITTEN_BOOK_CONTENT);
             if (content == null) return null;
-            content.pages().forEach(p -> pages.add(p.raw().getString()));
+            content.pages().forEach(page -> pages.add(page.raw().getString()));
         } else if (stack.is(Items.WRITABLE_BOOK)) {
             var content = stack.get(DataComponents.WRITABLE_BOOK_CONTENT);
             if (content == null) return null;
-            content.pages().forEach(p -> pages.add(p.raw()));
+            content.pages().forEach(page -> pages.add(page.raw()));
         } else return null;
         return pages;
     }
 
-    /** Ctrl + open a Ghostwright book (in ghost mode, or ghost blocks shown): offer to import it into the active slot. */
-    static void offerImport(Minecraft mc, net.minecraft.client.gui.screens.Screen screen, int width, int height) {
-        if (!(screen instanceof net.minecraft.client.gui.screens.inventory.BookViewScreen
-                || screen instanceof net.minecraft.client.gui.screens.inventory.BookEditScreen)) return;
+    /** Left ctrl while a Ghostwright book is open (in ghost mode, or with ghost blocks shown): offer to import it into the active slot. */
+    static void offerImport(Minecraft mc, Screen screen, int width, int height) {
+        if (!(screen instanceof BookViewScreen || screen instanceof BookEditScreen)) return;
         if (mc.player == null || !(GhostMode.active() || Config.INSTANCE.showGhostBlocks)) return;
         if (!GhostWand.ctrl()) return;
         if (!valid(mc.player.getMainHandItem())) return;
-        int y = Math.min(220, height - 48); // below the book's Done/Sign row (y 196)
+        int buttonY = Math.min(220, height - 48); // below the book's Done/Sign row (y 196)
         int slot = GhostLayer.slot();
-        net.fabricmc.fabric.api.client.screen.v1.Screens.getWidgets(screen).add(
-            net.minecraft.client.gui.components.Button.builder(tr("import_button", slot), b -> {
+        Screens.getWidgets(screen).add(
+            Button.builder(tr("import_button", slot), button -> {
                 Component result = importBook(mc, slot);
                 mc.setScreenAndShow(null);
                 if (mc.player != null) mc.player.sendOverlayMessage(result);
-            }).bounds(width / 2 - 100, y, 200, 20).build());
-        net.fabricmc.fabric.api.client.screen.v1.Screens.getWidgets(screen).add(new OpacitySlider(width / 2 - 100, y + 24));
+            }).bounds(width / 2 - 100, buttonY, 200, 20).build());
+        Screens.getWidgets(screen).add(new OpacitySlider(width / 2 - 100, buttonY + 24));
     }
 
-    private static final class OpacitySlider extends net.minecraft.client.gui.components.AbstractSliderButton {
-        OpacitySlider(int x, int y) {
-            super(x, y, 200, 20, Component.empty(), (Config.INSTANCE.ghostOpacity - 16) / 239.0);
+    private static final class OpacitySlider extends AbstractSliderButton {
+        OpacitySlider(int left, int top) {
+            super(left, top, 200, 20, Component.empty(), (Config.INSTANCE.ghostOpacity - 16) / 239.0);
             updateMessage();
         }
         @Override protected void updateMessage() { setMessage(tr("opacity", Math.round(Config.INSTANCE.ghostOpacity * 100 / 255f))); }
@@ -95,7 +100,7 @@ final class GhostBook {
             Config.INSTANCE.ghostOpacity = 16 + (int) Math.round(value * 239);
             DeletionRenderer.configChanged(); // live re-bake while dragging
         }
-        @Override public void onRelease(net.minecraft.client.input.MouseButtonEvent event) {
+        @Override public void onRelease(MouseButtonEvent event) {
             super.onRelease(event);
             Config.save();
         }
@@ -116,11 +121,11 @@ final class GhostBook {
         previewOf = content;
         Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> cells = null;
         List<String> pages = content == null ? null : pagesOf(mc.player.getMainHandItem());
-        if (pages != null && !pages.isEmpty() && pages.get(0).startsWith(HEADER)) {
+        if (isGhostwrightBook(pages)) {
             try {
                 cells = decode(pages);
-            } catch (IOException | RuntimeException e) {
-                Ghostwright.LOG.debug("Unreadable book preview", e);
+            } catch (IOException | RuntimeException exception) {
+                Ghostwright.LOG.debug("Unreadable book preview", exception);
             }
         }
         if (cells == null && preview == null) return;
@@ -130,29 +135,38 @@ final class GhostBook {
     }
 
     static boolean valid(ItemStack stack) {
-        List<String> pages = pagesOf(stack);
+        return isGhostwrightBook(pagesOf(stack));
+    }
+
+    private static boolean isGhostwrightBook(List<String> pages) {
         return pages != null && !pages.isEmpty() && pages.get(0).startsWith(HEADER);
+    }
+
+    private static int cellCount(Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> cells) {
+        int count = 0;
+        for (var section : cells.values()) count += section.size();
+        return count;
     }
 
     private static Component tr(String key, Object... args) {
         return Component.translatable("ghostwright.book." + key, args);
     }
 
-    private static Component precheck(Minecraft mc, int n) {
+    private static Component precheck(Minecraft mc, int slot) {
         if (mc.player == null || mc.level == null) return tr("no_player");
-        if (n < 1 || n > GhostLayer.MAX_SLOT) return tr("bad_slot", GhostLayer.MAX_SLOT);
+        if (slot < 1 || slot > GhostLayer.MAX_SLOT) return tr("bad_slot", GhostLayer.MAX_SLOT);
         return null;
     }
 
-    static Component export(Minecraft mc, int n) {
-        Component bad = precheck(mc, n);
+    static Component export(Minecraft mc, int slot) {
+        Component bad = precheck(mc, slot);
         if (bad != null) return bad;
         if (GhostMode.active()) return tr("ghost_mode"); // needs the real held book; ghost mode has exportSelection
         if (!mc.player.getMainHandItem().is(Items.WRITABLE_BOOK)) return tr("no_writable_book");
         try {
-            return send(mc, GhostLayer.slotCells(mc, n), n, mc.player.getInventory().getSelectedSlot());
-        } catch (IOException e) {
-            return tr("failed", e.getMessage());
+            return send(mc, GhostLayer.slotCells(mc, slot), slot, mc.player.getInventory().getSelectedSlot());
+        } catch (IOException exception) {
+            return tr("failed", exception.getMessage());
         }
     }
 
@@ -165,15 +179,14 @@ final class GhostBook {
         return send(mc, cells, GhostLayer.slot(), slot);
     }
 
-    private static Component send(Minecraft mc, Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> cells, int n, int bookSlot) {
+    private static Component send(Minecraft mc, Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> cells, int ghostSlot, int bookSlot) {
         List<String> pages;
-        int count = 0;
+        int count = cellCount(cells);
+        if (count == 0) return tr("empty_slot", ghostSlot);
         try {
-            for (var section : cells.values()) count += section.size();
-            if (count == 0) return tr("empty_slot", n);
             pages = encode(cells);
-        } catch (IOException e) {
-            return tr("failed", e.getMessage());
+        } catch (IOException exception) {
+            return tr("failed", exception.getMessage());
         }
         if (pages.size() > MAX_PAGES) return tr("too_large", count, pages.size(), MAX_PAGES);
         long now = System.currentTimeMillis();
@@ -181,24 +194,22 @@ final class GhostBook {
         lastWriteMs = now;
         // Empty title: the server keeps a writable draft instead of signing it.
         GhostMode.sendBook(mc, bookSlot, pages);
-        return tr("exported", count, n, pages.size());
+        return tr("exported", count, ghostSlot, pages.size());
     }
 
-    static Component importBook(Minecraft mc, int n) {
-        Component bad = precheck(mc, n);
+    static Component importBook(Minecraft mc, int slot) {
+        Component bad = precheck(mc, slot);
         if (bad != null) return bad;
         List<String> pages = pagesOf(mc.player.getMainHandItem());
         if (pages == null || pages.isEmpty()) return tr("no_book");
         Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> cells;
         try {
             cells = decode(pages);
-        } catch (IOException | RuntimeException e) {
-            Ghostwright.LOG.warn("Bad book", e);
-            return tr("invalid", e.getMessage());
+        } catch (IOException | RuntimeException exception) {
+            Ghostwright.LOG.warn("Bad book", exception);
+            return tr("invalid", exception.getMessage());
         }
-        int count = 0;
-        for (var section : cells.values()) count += section.size();
-        if (!Session.ALL.isEmpty() && n == GhostLayer.slot()) return tr("linked");
-        return GhostLayer.importCells(mc, n, cells) ? tr("imported", count, n) : tr("failed", "see log");
+        if (!Session.ALL.isEmpty() && slot == GhostLayer.slot()) return tr("linked");
+        return GhostLayer.importCells(mc, slot, cells) ? tr("imported", cellCount(cells), slot) : tr("failed", "see log");
     }
 }

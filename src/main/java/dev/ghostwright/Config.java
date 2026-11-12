@@ -79,8 +79,8 @@ public final class Config {
     static void load() {
         try {
             if (Files.exists(FILE)) INSTANCE = GSON.fromJson(Files.readString(FILE), Config.class);
-        } catch (Exception e) {
-            Ghostwright.LOG.warn("Bad config, using defaults", e);
+        } catch (Exception exception) {
+            Ghostwright.LOG.warn("Bad config, using defaults", exception);
         }
         if (INSTANCE == null) INSTANCE = new Config();
         INSTANCE.clamp();
@@ -91,8 +91,8 @@ public final class Config {
         DeletionRenderer.configChanged();
         try {
             Files.writeString(FILE, GSON.toJson(INSTANCE));
-        } catch (Exception e) {
-            Ghostwright.LOG.warn("Could not save config", e);
+        } catch (Exception exception) {
+            Ghostwright.LOG.warn("Could not save config", exception);
         }
     }
 
@@ -121,65 +121,65 @@ public final class Config {
     }
 
     static Screen screen(Screen parent) {
-        Config d = new Config();
-        Config c = INSTANCE;
+        Config defaults = new Config();
+        Config current = INSTANCE;
         return YetAnotherConfigLib.createBuilder()
             .title(tr("title"))
             .category(ConfigCategory.createBuilder().name(tr("safety")).tooltip(tr("safety.desc"))
                 .option(LabelOption.create(tr("keybind")))
-                .option(tick("strict", d.strictPayloadFirewall, () -> c.strictPayloadFirewall, v -> c.strictPayloadFirewall = v))
+                .option(tick("strict", defaults.strictPayloadFirewall, () -> current.strictPayloadFirewall, value -> current.strictPayloadFirewall = value))
                 .option(Option.<Boolean>createBuilder().name(tr("history"))
                     .description(OptionDescription.of(tr(!GhostOperations.AXIOM ? "history.standalone" : AxiomBridge.historyAvailable() ? "history.desc" : "history.unavailable")))
-                    .binding(true, AxiomBridge::historyAvailable, v -> {})
+                    .binding(true, AxiomBridge::historyAvailable, value -> {})
                     .controller(TickBoxControllerBuilder::create)
                     .available(false)
                     .build())
                 .build())
             .category(ConfigCategory.createBuilder().name(tr("autoexit")).tooltip(tr("autoexit.desc"))
-                .option(tick("exit_damage", d.exitOnDamage, () -> c.exitOnDamage, v -> c.exitOnDamage = v))
-                .option(tick("exit_death", d.exitOnDeath, () -> c.exitOnDeath, v -> c.exitOnDeath = v))
-                .option(tick("exit_dimension", d.exitOnDimensionChange, () -> c.exitOnDimensionChange, v -> c.exitOnDimensionChange = v))
-                .option(tick("exit_teleport", d.exitOnTeleport, () -> c.exitOnTeleport, v -> c.exitOnTeleport = v))
-                .option(tick("exit_gamemode", d.exitOnGameModeChange, () -> c.exitOnGameModeChange, v -> c.exitOnGameModeChange = v))
+                .option(tick("exit_damage", defaults.exitOnDamage, () -> current.exitOnDamage, value -> current.exitOnDamage = value))
+                .option(tick("exit_death", defaults.exitOnDeath, () -> current.exitOnDeath, value -> current.exitOnDeath = value))
+                .option(tick("exit_dimension", defaults.exitOnDimensionChange, () -> current.exitOnDimensionChange, value -> current.exitOnDimensionChange = value))
+                .option(tick("exit_teleport", defaults.exitOnTeleport, () -> current.exitOnTeleport, value -> current.exitOnTeleport = value))
+                .option(tick("exit_gamemode", defaults.exitOnGameModeChange, () -> current.exitOnGameModeChange, value -> current.exitOnGameModeChange = value))
                 .build())
             .category(ConfigCategory.createBuilder().name(tr("creative")).tooltip(tr("creative.desc"))
                 .option(Option.<Float>createBuilder().name(tr("fly_speed")).description(desc("fly_speed"))
-                    .binding(d.flySpeedMultiplier, () -> c.flySpeedMultiplier, v -> c.flySpeedMultiplier = v)
-                    .controller(o -> FloatSliderControllerBuilder.create(o).range(0.25f, 5f).step(0.25f))
+                    .binding(defaults.flySpeedMultiplier, () -> current.flySpeedMultiplier, value -> current.flySpeedMultiplier = value)
+                    .controller(option -> FloatSliderControllerBuilder.create(option).range(0.25f, 5f).step(0.25f))
                     .build())
-                .option(tick("restore_pos", d.restorePosition, () -> c.restorePosition, v -> c.restorePosition = v))
-                .option(tick("show_body", d.showParkedBody, () -> c.showParkedBody, v -> c.showParkedBody = v))
-                .option(tick("keep_ghost_inv", d.keepGhostInventory, () -> c.keepGhostInventory, v -> c.keepGhostInventory = v))
+                .option(tick("restore_pos", defaults.restorePosition, () -> current.restorePosition, value -> current.restorePosition = value))
+                .option(tick("show_body", defaults.showParkedBody, () -> current.showParkedBody, value -> current.showParkedBody = value))
+                .option(tick("keep_ghost_inv", defaults.keepGhostInventory, () -> current.keepGhostInventory, value -> current.keepGhostInventory = value))
                 .option(confirmButton("clear_ghost_inv", () -> GhostInventory.clearCurrentWorld(Minecraft.getInstance())))
                 .build())
             .category(ConfigCategory.createBuilder().name(tr("buildprint")).tooltip(tr("buildprint.desc"))
                 .option(Option.<String>createBuilder().name(tr("blueprint_name")).description(desc("blueprint_name"))
-                    .binding(d.blueprintName, () -> c.blueprintName, v -> c.blueprintName = v)
+                    .binding(defaults.blueprintName, () -> current.blueprintName, value -> current.blueprintName = value)
                     .controller(StringControllerBuilder::create)
                     .build())
                 .build())
             .category(ConfigCategory.createBuilder().name(tr("view")).tooltip(tr("view.desc"))
-                .option(tick("show_blocks", d.showGhostBlocks, () -> c.showGhostBlocks, v -> c.showGhostBlocks = v))
+                .option(tick("show_blocks", defaults.showGhostBlocks, () -> current.showGhostBlocks, value -> current.showGhostBlocks = value))
                 .build())
             .category(ConfigCategory.createBuilder().name(tr("outlines")).tooltip(tr("outlines.desc"))
-                .option(tick("outlines_show", d.showDeletionOutlines, () -> c.showDeletionOutlines, v -> c.showDeletionOutlines = v))
+                .option(tick("outlines_show", defaults.showDeletionOutlines, () -> current.showDeletionOutlines, value -> current.showDeletionOutlines = value))
                 .option(Option.<Color>createBuilder().name(tr("color")).description(desc("color"))
-                    .binding(new Color(d.outlineColor, true), () -> new Color(c.outlineColor, true), v -> c.outlineColor = v.getRGB())
-                    .controller(o -> ColorControllerBuilder.create(o).allowAlpha(true))
+                    .binding(new Color(defaults.outlineColor, true), () -> new Color(current.outlineColor, true), value -> current.outlineColor = value.getRGB())
+                    .controller(option -> ColorControllerBuilder.create(option).allowAlpha(true))
                     .build())
                 .option(Option.<Integer>createBuilder().name(tr("distance")).description(desc("distance"))
-                    .binding(d.outlineDistance, () -> c.outlineDistance, v -> c.outlineDistance = v)
-                    .controller(o -> IntegerSliderControllerBuilder.create(o).range(16, 512).step(16))
+                    .binding(defaults.outlineDistance, () -> current.outlineDistance, value -> current.outlineDistance = value)
+                    .controller(option -> IntegerSliderControllerBuilder.create(option).range(16, 512).step(16))
                     .build())
                 .option(Option.<Integer>createBuilder().name(tr("max_boxes")).description(desc("max_boxes"))
-                    .binding(d.maxBoxes, () -> c.maxBoxes, v -> c.maxBoxes = v)
-                    .controller(o -> IntegerSliderControllerBuilder.create(o).range(256, 32768).step(256))
+                    .binding(defaults.maxBoxes, () -> current.maxBoxes, value -> current.maxBoxes = value)
+                    .controller(option -> IntegerSliderControllerBuilder.create(option).range(256, 32768).step(256))
                     .build())
                 .option(Option.<Float>createBuilder().name(tr("budget")).description(desc("budget"))
-                    .binding(d.bakeBudgetMs, () -> c.bakeBudgetMs, v -> c.bakeBudgetMs = v)
-                    .controller(o -> FloatSliderControllerBuilder.create(o).range(0.5f, 10f).step(0.5f))
+                    .binding(defaults.bakeBudgetMs, () -> current.bakeBudgetMs, value -> current.bakeBudgetMs = value)
+                    .controller(option -> FloatSliderControllerBuilder.create(option).range(0.5f, 10f).step(0.5f))
                     .build())
-                .option(tick("outlines_outside", d.outlinesOnlyOutsideGhost, () -> c.outlinesOnlyOutsideGhost, v -> c.outlinesOnlyOutsideGhost = v))
+                .option(tick("outlines_outside", defaults.outlinesOnlyOutsideGhost, () -> current.outlinesOnlyOutsideGhost, value -> current.outlinesOnlyOutsideGhost = value))
                 .build())
             .category(ConfigCategory.createBuilder().name(tr("data")).tooltip(tr("data.desc"))
                 .option(confirmButton("clear", () -> GhostLayer.clearCurrentWorld(Minecraft.getInstance())))

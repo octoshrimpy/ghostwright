@@ -16,16 +16,16 @@ final class Diag {
 
     static synchronized void log(String what, Throwable where) {
         if (!Config.INSTANCE.diagnostics || entries++ >= MAX_ENTRIES) return;
-        StringBuilder sb = new StringBuilder(Instant.now().toString()).append(' ').append(what).append('\n');
-        StackTraceElement[] st = where.getStackTrace();
-        for (int i = 0; i < Math.min(st.length, 14); i++) sb.append("    at ").append(st[i]).append('\n');
+        StringBuilder report = new StringBuilder(Instant.now().toString()).append(' ').append(what).append('\n');
+        StackTraceElement[] frames = where.getStackTrace();
+        for (int index = 0; index < Math.min(frames.length, 14); index++) report.append("    at ").append(frames[index]).append('\n');
         try {
             Files.createDirectories(GhostLayer.DIR);
             if (Files.exists(FILE) && Files.size(FILE) > MAX_BYTES)
                 Files.move(FILE, FILE.resolveSibling("diag.log.old"), StandardCopyOption.REPLACE_EXISTING);
-            Files.writeString(FILE, sb, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-        } catch (IOException e) {
-            Ghostwright.LOG.debug("diag write failed", e);
+            Files.writeString(FILE, report, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (IOException exception) {
+            Ghostwright.LOG.debug("diag write failed", exception);
         }
     }
 }

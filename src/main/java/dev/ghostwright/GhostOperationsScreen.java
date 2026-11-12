@@ -2,6 +2,7 @@ package dev.ghostwright;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractSliderButton;
@@ -9,6 +10,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.Vec3;
@@ -49,7 +51,7 @@ public final class GhostOperationsScreen extends Screen {
         if (!valid()) return;
         recent = GhostOperations.recent();
         cells = 0;
-        for (var c : GhostLayer.bySection.values()) cells += c.size();
+        for (var section : GhostLayer.bySection.values()) cells += section.size();
         historyPosition = GhostOperations.position();
         panelWidth = Math.min(440, width - 24);
         left = (width - panelWidth) / 2;
@@ -58,9 +60,9 @@ public final class GhostOperationsScreen extends Screen {
         int slot = GhostLayer.slot();
 
         // header: slot switcher, arrows switch immediately
-        int sy = 20;
+        int slotRowY = 20;
         for (int dir : new int[] {-1, 1}) {
-            Button arrow = button(Component.literal(dir < 0 ? "<" : ">"), dir < 0 ? left : left + panelWidth - 20, sy, 20, () -> {
+            Button arrow = button(Component.literal(dir < 0 ? "<" : ">"), dir < 0 ? left : left + panelWidth - 20, slotRowY, 20, () -> {
                 GhostLayer.switchSlot(minecraft, (slot - 1 + dir + GhostLayer.MAX_SLOT) % GhostLayer.MAX_SLOT + 1);
                 rebuildWidgets();
             });
@@ -68,20 +70,20 @@ public final class GhostOperationsScreen extends Screen {
             if (linked) arrow.setTooltip(Tooltip.create(tr("slot.linked")));
         }
 
-        int y = 44;
-        button(tr("undo"), left, y, third, () -> { GhostOperations.undo(); rebuildWidgets(); }).active = GhostOperations.canUndo();
-        button(tr("redo"), left + third + 4, y, third, () -> { GhostOperations.redo(); rebuildWidgets(); }).active = GhostOperations.canRedo();
-        button(tr("editor"), left + 2 * (third + 4), y, third, () -> {
+        int controlsY = 44;
+        button(tr("undo"), left, controlsY, third, () -> { GhostOperations.undo(); rebuildWidgets(); }).active = GhostOperations.canUndo();
+        button(tr("redo"), left + third + 4, controlsY, third, () -> { GhostOperations.redo(); rebuildWidgets(); }).active = GhostOperations.canRedo();
+        button(tr("editor"), left + 2 * (third + 4), controlsY, third, () -> {
             if (valid()) {
                 minecraft.setScreenAndShow(null);
                 GhostOperations.openEditor();
             }
         }).active = GhostOperations.AXIOM;
-        y += 24;
+        controlsY += 24;
         if (GhostOperations.canConvert()) {
-            button(tr("convert"), left, y, panelWidth, () -> { GhostOperations.convert(); rebuildWidgets(); })
+            button(tr("convert"), left, controlsY, panelWidth, () -> { GhostOperations.convert(); rebuildWidgets(); })
                 .setTooltip(Tooltip.create(tr("convert.desc")));
-            y += 24;
+            controlsY += 24;
         }
 
         // bottom stack, pinned above the footer
@@ -93,7 +95,7 @@ public final class GhostOperationsScreen extends Screen {
         selHeaderY = selButtons1Y - 12;
 
         // history fills what is left between the top controls and the Area header
-        historyY = y + 12;
+        historyY = controlsY + 12;
         int avail = selHeaderY - 6 - historyY;
         rows = avail / 24;
         showPager = recent.size() > rows;
@@ -103,12 +105,12 @@ public final class GhostOperationsScreen extends Screen {
             page = Math.clamp(page, 0, (recent.size() - 1) / rows);
             int end = Math.min(recent.size(), (page + 1) * rows);
             rowLabels.clear();
-            for (int i = page * rows; i < end; i++) {
-                GhostOperations.Recent operation = recent.get(i);
+            for (int index = page * rows; index < end; index++) {
+                GhostOperations.Recent operation = recent.get(index);
                 rowLabels.add(font.plainSubstrByWidth((operation.index() + 1) + ". " + operation.description(), panelWidth - 198));
-                int ry = historyY + (i - page * rows) * 24;
+                int rowY = historyY + (index - page * rows) * 24;
                 boolean applied = operation.index() <= historyPosition;
-                Button edit = button(tr("edit"), left + panelWidth - 190, ry, 64, () -> {
+                Button edit = button(tr("edit"), left + panelWidth - 190, rowY, 64, () -> {
                     if (valid() && find(operation) != null) {
                         minecraft.setScreenAndShow(null);
                         GhostOperations.edit(operation);
@@ -116,7 +118,7 @@ public final class GhostOperationsScreen extends Screen {
                 });
                 edit.active = applied && GhostOperations.canEdit(operation);
                 edit.setTooltip(Tooltip.create(tr("edit.desc", operation.description())));
-                button(tr("undo_from"), left + panelWidth - 122, ry, 122,
+                button(tr("undo_from"), left + panelWidth - 122, rowY, 122,
                     () -> confirm(tr("undo_from.confirm"), tr("undo_from.confirm.desc", operation.description()),
                         () -> {
                             GhostOperations.Recent current = find(operation);
@@ -194,34 +196,34 @@ public final class GhostOperationsScreen extends Screen {
     }
 
     /** Slot picker; the current slot is disabled. Returns to this screen, then runs the action. */
-    private void chooseSlot(java.util.function.IntConsumer action) {
+    private void chooseSlot(IntConsumer action) {
         Screen back = this;
         minecraft.setScreenAndShow(new Screen(tr("move.pick")) {
             @Override protected void init() {
-                int cols = 5, w = 36, x0 = (width - cols * (w + 4) + 4) / 2;
-                for (int n = 1; n <= GhostLayer.MAX_SLOT; n++) {
-                    int to = n;
-                    addRenderableWidget(Button.builder(Component.literal("" + n), b -> {
+                int cols = 5, buttonWidth = 36, firstColumnX = (width - cols * (buttonWidth + 4) + 4) / 2;
+                for (int slotNumber = 1; slotNumber <= GhostLayer.MAX_SLOT; slotNumber++) {
+                    int to = slotNumber;
+                    addRenderableWidget(Button.builder(Component.literal("" + slotNumber), button -> {
                         minecraft.setScreenAndShow(back);
                         if (valid()) action.accept(to);
                         ((GhostOperationsScreen) back).rebuildWidgets();
-                    }).bounds(x0 + (n - 1) % cols * (w + 4), height / 2 - 12 + (n - 1) / cols * 24, w, 20).build())
-                        .active = n != GhostLayer.slot();
+                    }).bounds(firstColumnX + (slotNumber - 1) % cols * (buttonWidth + 4), height / 2 - 12 + (slotNumber - 1) / cols * 24, buttonWidth, 20).build())
+                        .active = slotNumber != GhostLayer.slot();
                 }
                 addRenderableWidget(Button.builder(Component.translatable("gui.cancel"),
-                    b -> minecraft.setScreenAndShow(back)).bounds(width / 2 - 75, height / 2 + 40, 150, 20).build());
+                    button -> minecraft.setScreenAndShow(back)).bounds(width / 2 - 75, height / 2 + 40, 150, 20).build());
             }
-            @Override public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float pt) {
-                super.extractRenderState(g, mx, my, pt);
-                g.centeredText(font, title, width / 2, height / 2 - 28, 0xFFFFFFFF);
+            @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+                super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+                graphics.centeredText(font, title, width / 2, height / 2 - 28, 0xFFFFFFFF);
             }
             @Override public void onClose() { minecraft.setScreenAndShow(back); }
         });
     }
 
-    private Button button(Component label, int x, int y, int width, Runnable action) {
+    private Button button(Component label, int buttonX, int buttonY, int buttonWidth, Runnable action) {
         return addRenderableWidget(Button.builder(label, ignored -> { if (valid()) action.run(); })
-            .bounds(x, y, width, 20).build());
+            .bounds(buttonX, buttonY, buttonWidth, 20).build());
     }
 
     private void confirm(Component title, Component message, Runnable action) {
@@ -260,16 +262,16 @@ public final class GhostOperationsScreen extends Screen {
         graphics.text(font, tr("history"), left, historyY - 11, GRAY);
         if (recent.isEmpty()) graphics.text(font, tr("empty"), left, historyY + 2, GRAY);
         int end = Math.min(recent.size(), (page + 1) * rows);
-        for (int i = page * rows; i < end; i++)
-            graphics.text(font, rowLabels.get(i - page * rows), left, historyY + (i - page * rows) * 24 + 6,
-                recent.get(i).index() <= historyPosition ? 0xFFFFFFFF : 0xFF999999);
+        for (int index = page * rows; index < end; index++)
+            graphics.text(font, rowLabels.get(index - page * rows), left, historyY + (index - page * rows) * 24 + 6,
+                recent.get(index).index() <= historyPosition ? 0xFFFFFFFF : 0xFF999999);
         if (showPager) graphics.centeredText(font, tr("page", page + 1, (recent.size() + rows - 1) / rows),
             width / 2, pagerY + 6, GRAY);
     }
 
     private final class RadiusSlider extends AbstractSliderButton {
-        RadiusSlider(int x, int y, int width) {
-            super(x, y, width, 20, Component.empty(), (radius - 1) / 63.0);
+        RadiusSlider(int sliderX, int sliderY, int sliderWidth) {
+            super(sliderX, sliderY, sliderWidth, 20, Component.empty(), (radius - 1) / 63.0);
             updateMessage();
             setTooltip(Tooltip.create(tr("radius.desc")));
         }
@@ -281,7 +283,7 @@ public final class GhostOperationsScreen extends Screen {
             updateMessage();
         }
         // ponytail: buttons/tooltips refresh on release, not per drag step
-        @Override public void onRelease(net.minecraft.client.input.MouseButtonEvent event) {
+        @Override public void onRelease(MouseButtonEvent event) {
             super.onRelease(event);
             rebuildWidgets();
         }

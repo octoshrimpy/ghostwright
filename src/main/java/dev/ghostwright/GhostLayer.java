@@ -10,6 +10,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.Direction;
@@ -25,6 +26,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * The ghost layer, per world+dimension, grouped by section: every position a ghost edit changed, mapped to the
@@ -82,18 +84,18 @@ public final class GhostLayer {
     // ponytail: one level deep and reads the old block at pos for face checks; walls next to a new full block may not connect
     static void reshapeNeighbours(ClientLevel level, BlockPos pos, BlockState state,
                                   List<BlockPos> at, List<BlockState> was, List<BlockState> now) {
-        for (Direction d : Direction.values()) {
-            BlockPos n = pos.relative(d);
-            if (!level.hasChunkAt(n) || level.isOutsideBuildHeight(n)) continue;
-            BlockState old = level.getBlockState(n);
-            BlockState shaped = old.updateShape(level, level, n, d.getOpposite(), pos, state, level.getRandom());
+        for (Direction direction : Direction.values()) {
+            BlockPos neighbour = pos.relative(direction);
+            if (!level.hasChunkAt(neighbour) || level.isOutsideBuildHeight(neighbour)) continue;
+            BlockState old = level.getBlockState(neighbour);
+            BlockState shaped = old.updateShape(level, level, neighbour, direction.getOpposite(), pos, state, level.getRandom());
             if (shaped == old) continue;
-            at.add(n); was.add(old); now.add(shaped);
+            at.add(neighbour); was.add(old); now.add(shaped);
         }
     }
 
     private static void setBlocks(List<BlockPos> at, List<BlockState> states) {
-        for (int i = 0; i < at.size(); i++) setBlock(at.get(i), states.get(i));
+        for (int index = 0; index < at.size(); index++) setBlock(at.get(index), states.get(index));
     }
 
     /** One ghost edit outside Axiom's buffers. */
@@ -108,19 +110,23 @@ public final class GhostLayer {
         blueprint(mc, new int[]{pos.getX(), pos.getY(), pos.getZ()}, new String[]{written});
     }
 
-    public static Long2ObjectOpenHashMap<BlockState> nearbyChanges(net.minecraft.world.phys.Vec3 center, int radius) {
+    private static void requireValidRadius(int radius) {
         if (radius < 1 || radius > 64) throw new IllegalArgumentException("radius must be between 1 and 64");
+    }
+
+    public static Long2ObjectOpenHashMap<BlockState> nearbyChanges(Vec3 center, int radius) {
+        requireValidRadius(radius);
         Long2ObjectOpenHashMap<BlockState> result = new Long2ObjectOpenHashMap<>();
         scanNearby(center, radius, result);
         return result;
     }
 
-    public static int nearbyCount(net.minecraft.world.phys.Vec3 center, int radius) {
-        if (radius < 1 || radius > 64) throw new IllegalArgumentException("radius must be between 1 and 64");
+    public static int nearbyCount(Vec3 center, int radius) {
+        requireValidRadius(radius);
         return scanNearby(center, radius, null);
     }
 
-    private static int scanNearby(net.minecraft.world.phys.Vec3 center, int radius,
+    private static int scanNearby(Vec3 center, int radius,
                                   Long2ObjectOpenHashMap<BlockState> result) {
         int loX = (int)Math.floor(center.x - radius - 1), hiX = (int)Math.floor(center.x + radius);
         int loY = (int)Math.floor(center.y - radius - 1), hiY = (int)Math.floor(center.y + radius);
@@ -133,19 +139,19 @@ public final class GhostLayer {
                     Long2ObjectOpenHashMap<BlockState> cells = bySection.get(SectionPos.asLong(sx, sy, sz));
                     if (cells == null) continue;
                     for (var it = cells.long2ObjectEntrySet().fastIterator(); it.hasNext();) {
-                        var e = it.next(); long packed = e.getLongKey();
+                        var entry = it.next(); long packed = entry.getLongKey();
                         double dx = BlockPos.getX(packed) + .5 - center.x, dy = BlockPos.getY(packed) + .5 - center.y, dz = BlockPos.getZ(packed) + .5 - center.z;
                         if (dx * dx + dy * dy + dz * dz <= limit) {
                             count++;
-                            if (result != null) result.put(e.getLongKey(), e.getValue());
+                            if (result != null) result.put(entry.getLongKey(), entry.getValue());
                         }
                     }
                 }
         return count;
     }
 
-    public static int discardNearby(ClientLevel expectedLevel, net.minecraft.world.phys.Vec3 center, int radius) {
-        if (radius < 1 || radius > 64) throw new IllegalArgumentException("radius must be between 1 and 64");
+    public static int discardNearby(ClientLevel expectedLevel, Vec3 center, int radius) {
+        requireValidRadius(radius);
         Minecraft mc = Minecraft.getInstance();
         if (!GhostMode.active() || expectedLevel == null || mc.level != expectedLevel) return 0;
         ensureLoaded(mc);
@@ -165,26 +171,23 @@ public final class GhostLayer {
         ensureLoaded(mc);
         if (previousKey != null && !previousKey.equals(loadedKey)) return;
         for (var it = snapshot.long2ObjectEntrySet().fastIterator(); it.hasNext();) {
-            var e = it.next(); long packed = e.getLongKey(); long section = SectionPos.blockToSection(packed);
+            var entry = it.next(); long packed = entry.getLongKey(); long section = SectionPos.blockToSection(packed);
             if (discard) {
-                Long2ObjectOpenHashMap<BlockState> cells = bySection.get(section);
-                if (cells != null && cells.remove(packed) != null) {
-                    if (cells.isEmpty()) bySection.remove(section); changed(section);
-                }
+                removeCell(section, packed);
                 unapply(level, packed);
                 Session.broadcast(packed, null);
             } else {
-                bySection.computeIfAbsent(section, k -> new Long2ObjectOpenHashMap<>()).put(packed, e.getValue());
+                put(bySection, packed, entry.getValue());
                 stamps.put(packed, System.currentTimeMillis());
-                changed(section); apply(level, packed, e.getValue());
-                Session.broadcast(packed, e.getValue());
+                changed(section); apply(level, packed, entry.getValue());
+                Session.broadcast(packed, entry.getValue());
             }
         }
-        int[] xyz = new int[snapshot.size() * 3]; String[] states = new String[snapshot.size()]; int i = 0;
+        int[] xyz = new int[snapshot.size() * 3]; String[] states = new String[snapshot.size()]; int index = 0;
         for (var it = snapshot.long2ObjectEntrySet().fastIterator(); it.hasNext();) {
-            var e = it.next(); long packed = e.getLongKey();
-            xyz[i * 3] = BlockPos.getX(packed); xyz[i * 3 + 1] = BlockPos.getY(packed); xyz[i * 3 + 2] = BlockPos.getZ(packed);
-            states[i++] = discard ? AIR : (e.getValue().isAir() ? AIR : BlockStateParser.serialize(e.getValue()));
+            var entry = it.next(); long packed = entry.getLongKey();
+            xyz[index * 3] = BlockPos.getX(packed); xyz[index * 3 + 1] = BlockPos.getY(packed); xyz[index * 3 + 2] = BlockPos.getZ(packed);
+            states[index++] = discard ? AIR : serialize(entry.getValue());
         }
         blueprint(mc, xyz, states);
     }
@@ -194,20 +197,28 @@ public final class GhostLayer {
         BlockState real = realState(level, pos, packed);
         long section = SectionPos.blockToSection(packed);
         if (state == real) {
-            Long2ObjectOpenHashMap<BlockState> cells = bySection.get(section);
-            if (cells != null && cells.remove(packed) != null) {
-                if (cells.isEmpty()) bySection.remove(section);
-                changed(section);
-            }
+            removeCell(section, packed);
             unapply(level, packed);
             Session.broadcast(packed, null);
             return AIR;
         }
-        if (bySection.computeIfAbsent(section, k -> new Long2ObjectOpenHashMap<>()).put(packed, state) != state) changed(section);
+        if (put(bySection, packed, state) != state) changed(section);
         stamps.put(packed, System.currentTimeMillis());
         apply(level, packed, state);
         Session.broadcast(packed, state);
+        return serialize(state);
+    }
+
+    private static String serialize(BlockState state) {
         return state.isAir() ? AIR : BlockStateParser.serialize(state);
+    }
+
+    private static void removeCell(long section, long packed) {
+        Long2ObjectOpenHashMap<BlockState> cells = bySection.get(section);
+        if (cells != null && cells.remove(packed) != null) {
+            if (cells.isEmpty()) bySection.remove(section);
+            changed(section);
+        }
     }
 
     /** Dimension only: linked peers share a server by construction, and each client names that server differently. */
@@ -224,23 +235,19 @@ public final class GhostLayer {
         ensureLoaded(mc);
         IntArrayList xyz = new IntArrayList();
         ArrayList<String> out = new ArrayList<>();
-        for (int i = 0; i < packed.length; i++) {
-            long p = packed[i], section = SectionPos.blockToSection(p);
-            BlockState s = states[i];
-            if (s == null) {
-                Long2ObjectOpenHashMap<BlockState> cells = bySection.get(section);
-                if (cells != null && cells.remove(p) != null) {
-                    if (cells.isEmpty()) bySection.remove(section);
-                    changed(section);
-                }
-                unapply(level, p);
+        for (int index = 0; index < packed.length; index++) {
+            long position = packed[index], section = SectionPos.blockToSection(position);
+            BlockState state = states[index];
+            if (state == null) {
+                removeCell(section, position);
+                unapply(level, position);
             } else {
-                if (bySection.computeIfAbsent(section, k -> new Long2ObjectOpenHashMap<>()).put(p, s) != s) changed(section);
-                stamps.put(p, System.currentTimeMillis());
-                if (GhostMode.active()) apply(level, p, s);
+                if (put(bySection, position, state) != state) changed(section);
+                stamps.put(position, System.currentTimeMillis());
+                if (GhostMode.active()) apply(level, position, state);
             }
-            xyz.add(BlockPos.getX(p)); xyz.add(BlockPos.getY(p)); xyz.add(BlockPos.getZ(p));
-            out.add(s == null || s.isAir() ? AIR : BlockStateParser.serialize(s));
+            xyz.add(BlockPos.getX(position)); xyz.add(BlockPos.getY(position)); xyz.add(BlockPos.getZ(position));
+            out.add(state == null ? AIR : serialize(state));
         }
         blueprint(mc, xyz.toIntArray(), out.toArray(String[]::new));
     }
@@ -248,15 +255,15 @@ public final class GhostLayer {
     static void blueprint(Minecraft mc, int[] xyz, String[] states) {
         if (states.length == 0 || buildprintBroken) return;
         try {
-            String[] prev = BuildprintBlueprints.set(OWNER, Config.INSTANCE.blueprintName(), xyz, states);
-            if (prev == null && mc.player != null) {
+            String[] previous = BuildprintBlueprints.set(OWNER, Config.INSTANCE.blueprintName(), xyz, states);
+            if (previous == null && mc.player != null) {
                 String why = BuildprintBlueprints.problem(OWNER);
                 mc.player.sendOverlayMessage(Component.translatable("ghostwright.blueprint_failed", why == null ? "?" : Component.translatable(why)));
             }
-        } catch (LinkageError e) {
+        } catch (LinkageError error) {
             // Buildprint API renamed/re-signed: stop calling it for the rest of the session.
             buildprintBroken = true;
-            Ghostwright.LOG.warn("Buildprint API changed; blueprint writes disabled", e);
+            Ghostwright.LOG.warn("Buildprint API changed; blueprint writes disabled", error);
             if (mc.player != null) mc.player.sendSystemMessage(Component.translatable("ghostwright.buildprint_incompatible"));
         }
     }
@@ -280,8 +287,8 @@ public final class GhostLayer {
     private static void stashReal(ClientLevel level, BlockPos pos, long packed) {
         if (stash.containsKey(packed)) return; // already holding the server's block
         stash.put(packed, level.getBlockState(pos));
-        BlockEntity be = level.getBlockEntity(pos);
-        if (be != null) stashBe.put(packed, be);
+        BlockEntity blockEntity = level.getBlockEntity(pos);
+        if (blockEntity != null) stashBe.put(packed, blockEntity);
     }
 
     // --- Local application: ghost states become client-local blocks; the real state waits in the stash. ---
@@ -301,8 +308,8 @@ public final class GhostLayer {
     /** The server's state at pos, looking through our local blocks. */
     static BlockState realState(ClientLevel level, BlockPos pos, long packed) {
         bind(level);
-        BlockState s = stash.get(packed);
-        return s != null ? s : level.getBlockState(pos);
+        BlockState stashed = stash.get(packed);
+        return stashed != null ? stashed : level.getBlockState(pos);
     }
 
     private static void apply(ClientLevel level, long packed, BlockState local) {
@@ -351,8 +358,8 @@ public final class GhostLayer {
         }
         for (Long2ObjectOpenHashMap<BlockState> cells : bySection.values()) {
             for (var it = cells.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
-                Long2ObjectMap.Entry<BlockState> e = it.next();
-                apply(level, e.getLongKey(), e.getValue());
+                Long2ObjectMap.Entry<BlockState> entry = it.next();
+                apply(level, entry.getLongKey(), entry.getValue());
             }
         }
         DeletionRenderer.configChanged();
@@ -392,11 +399,11 @@ public final class GhostLayer {
             Long2ObjectOpenHashMap<BlockState> cells = bySection.get(SectionPos.asLong(cx, sy, cz));
             if (cells == null) continue;
             for (var it = cells.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
-                Long2ObjectMap.Entry<BlockState> e = it.next();
-                long packed = e.getLongKey();
+                Long2ObjectMap.Entry<BlockState> entry = it.next();
+                long packed = entry.getLongKey();
                 stash.remove(packed);
                 stashBe.remove(packed);
-                apply(level, packed, e.getValue());
+                apply(level, packed, entry.getValue());
             }
         }
     }
@@ -417,28 +424,29 @@ public final class GhostLayer {
         loadedKey = key;
         slot = readSlot(key);
         Path file = slotFile(key, slot);
-        Path legacy = DIR.resolve(key + ".bin"); // before placements existed: a bare list of deleted positions
+        Path legacy = DIR.resolve(key + ".bin"); // legacy format: a bare list of deleted positions
         try {
             if (Files.exists(file)) read(file, bySection);
             else if (slot == 1 && Files.exists(legacy)) {
                 readLegacy(legacy, bySection);
                 unsaved = !bySection.isEmpty(); // rewritten as .ghost on the next save
             }
-        } catch (IOException e) {
-            Ghostwright.LOG.warn("Could not read {}", file, e);
+        } catch (IOException exception) {
+            Ghostwright.LOG.warn("Could not read {}", file, exception);
         }
         for (long section : bySection.keySet()) DeletionRenderer.markDirty(section);
         sync(mc.level, GhostMode.active());
     }
 
-    private static void put(Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> into, long packed, BlockState state) {
-        into.computeIfAbsent(SectionPos.blockToSection(packed), k -> new Long2ObjectOpenHashMap<>()).put(packed, state);
+    /** Returns the state previously at {@code packed}, or null. */
+    private static BlockState put(Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> into, long packed, BlockState state) {
+        return into.computeIfAbsent(SectionPos.blockToSection(packed), key -> new Long2ObjectOpenHashMap<>()).put(packed, state);
     }
 
     private static void readLegacy(Path file, Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> into) throws IOException {
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {
             BlockState air = Blocks.AIR.defaultBlockState();
-            for (int n = in.readInt(); n > 0; n--) put(into, in.readLong(), air);
+            for (int remaining = in.readInt(); remaining > 0; remaining--) put(into, in.readLong(), air);
         }
     }
 
@@ -453,15 +461,15 @@ public final class GhostLayer {
             int size = in.readInt();
             if (size < 0 || size > 1 << 20) throw new IOException("bad palette size " + size);
             BlockState[] palette = new BlockState[size];
-            for (int i = 0; i < palette.length; i++) {
-                String s = in.readUTF();
+            for (int index = 0; index < palette.length; index++) {
+                String name = in.readUTF();
                 try {
-                    palette[i] = BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK, s, false).blockState();
-                } catch (CommandSyntaxException e) {
-                    Ghostwright.LOG.warn("Dropping unknown ghost block {} from {}", s, source);
+                    palette[index] = BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK, name, false).blockState();
+                } catch (CommandSyntaxException exception) {
+                    Ghostwright.LOG.warn("Dropping unknown ghost block {} from {}", name, source);
                 }
             }
-            for (int n = in.readInt(); n > 0; n--) {
+            for (int remaining = in.readInt(); remaining > 0; remaining--) {
                 long packed = in.readLong();
                 BlockState state = palette[in.readInt()];
                 if (state != null) put(into, packed, state);
@@ -478,9 +486,9 @@ public final class GhostLayer {
         save();
         Path file = slotFile(loadedKey, slot);
         try {
-            Files.copy(file, DIR.resolve(file.getFileName() + ".before-link"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException e) {
-            Ghostwright.LOG.warn("Could not back up {}; keeping it and merging instead", file, e);
+            Files.copy(file, DIR.resolve(file.getFileName() + ".before-link"), StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException exception) {
+            Ghostwright.LOG.warn("Could not back up {}; keeping it and merging instead", file, exception);
             return;
         }
         AxiomBridge.clearGhostHistory();
@@ -526,8 +534,8 @@ public final class GhostLayer {
             Files.createDirectories(DIR);
             if (slot == 1) Files.deleteIfExists(legacy);
             write(file, bySection);
-        } catch (IOException e) {
-            Ghostwright.LOG.warn("Could not write {}", file, e);
+        } catch (IOException exception) {
+            Ghostwright.LOG.warn("Could not write {}", file, exception);
         }
     }
 
@@ -546,22 +554,22 @@ public final class GhostLayer {
         ArrayList<String> names = new ArrayList<>();
         Object2IntOpenHashMap<BlockState> index = new Object2IntOpenHashMap<>();
         index.defaultReturnValue(-1);
-        int n = 0;
+        int cellCount = 0;
         for (Long2ObjectOpenHashMap<BlockState> cells : sections.values()) {
-            n += cells.size();
-            for (BlockState s : cells.values()) {
-                if (index.putIfAbsent(s, names.size()) == -1) names.add(BlockStateParser.serialize(s));
+            cellCount += cells.size();
+            for (BlockState state : cells.values()) {
+                if (index.putIfAbsent(state, names.size()) == -1) names.add(BlockStateParser.serialize(state));
             }
         }
         try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(raw))) {
             out.writeInt(names.size());
-            for (String s : names) out.writeUTF(s);
-            out.writeInt(n);
+            for (String name : names) out.writeUTF(name);
+            out.writeInt(cellCount);
             for (Long2ObjectOpenHashMap<BlockState> cells : sections.values()) {
                 for (var it = cells.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
-                    Long2ObjectMap.Entry<BlockState> e = it.next();
-                    out.writeLong(e.getLongKey());
-                    out.writeInt(index.getInt(e.getValue()));
+                    Long2ObjectMap.Entry<BlockState> entry = it.next();
+                    out.writeLong(entry.getLongKey());
+                    out.writeInt(index.getInt(entry.getValue()));
                 }
             }
         }
@@ -571,15 +579,15 @@ public final class GhostLayer {
 
     static int slot() { return slot; }
 
-    private static Path slotFile(String key, int n) {
-        return DIR.resolve(n == 1 ? key + ".ghost" : key + ".s" + n + ".ghost");
+    private static Path slotFile(String key, int slotNumber) {
+        return DIR.resolve(slotNumber == 1 ? key + ".ghost" : key + ".s" + slotNumber + ".ghost");
     }
 
     /** The active slot is remembered per world+dimension in `<key>.slot`. */
     private static int readSlot(String key) {
         try {
             return Math.clamp(Integer.parseInt(Files.readString(DIR.resolve(key + ".slot")).trim()), 1, MAX_SLOT);
-        } catch (IOException | NumberFormatException e) {
+        } catch (IOException | NumberFormatException exception) {
             return 1;
         }
     }
@@ -589,34 +597,34 @@ public final class GhostLayer {
         Long2ObjectOpenHashMap<BlockState> result = new Long2ObjectOpenHashMap<>();
         for (Long2ObjectOpenHashMap<BlockState> cells : bySection.values())
             for (var it = cells.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
-                var e = it.next();
-                if (stamps.get(e.getLongKey()) >= since) result.put(e.getLongKey(), e.getValue());
+                var entry = it.next();
+                if (stamps.get(entry.getLongKey()) >= since) result.put(entry.getLongKey(), entry.getValue());
             }
         return result;
     }
 
     /** A slot's cells: the live layer for the active slot, else read from its file. */
-    static Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> slotCells(Minecraft mc, int n) throws IOException {
+    static Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> slotCells(Minecraft mc, int slotNumber) throws IOException {
         ensureLoaded(mc);
-        if (n == slot) return bySection;
+        if (slotNumber == slot) return bySection;
         Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> cells = new Long2ObjectOpenHashMap<>();
-        Path file = slotFile(loadedKey, n);
+        Path file = slotFile(loadedKey, slotNumber);
         if (Files.exists(file)) read(file, cells);
         return cells;
     }
 
-    /** Merge book cells into slot {@code n}; the active slot is edited live (outside ghost mode nothing is applied until it is entered). */
-    static boolean importCells(Minecraft mc, int n, Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> incoming) {
+    /** Merge book cells into slot {@code slotNumber}; the active slot is edited live (outside ghost mode nothing is applied until it is entered). */
+    static boolean importCells(Minecraft mc, int slotNumber, Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> incoming) {
         try {
-            if (n != slot) {
-                var other = slotCells(mc, n);
+            if (slotNumber != slot) {
+                var other = slotCells(mc, slotNumber);
                 for (var cells : incoming.values()) merge(other, cells);
                 Files.createDirectories(DIR);
-                write(slotFile(loadedKey, n), other);
+                write(slotFile(loadedKey, slotNumber), other);
                 return true;
             }
-        } catch (IOException e) {
-            Ghostwright.LOG.warn("Could not import into slot {}", n, e);
+        } catch (IOException exception) {
+            Ghostwright.LOG.warn("Could not import into slot {}", slotNumber, exception);
             return false;
         }
         AxiomBridge.clearGhostHistory();
@@ -625,14 +633,14 @@ public final class GhostLayer {
         ArrayList<String> out = new ArrayList<>();
         for (var cells : incoming.values())
             for (var it = cells.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
-                var e = it.next();
-                long p = e.getLongKey();
-                put(bySection, p, e.getValue());
-                changed(SectionPos.blockToSection(p));
-                stamps.put(p, System.currentTimeMillis());
-                if (GhostMode.active()) apply(mc.level, p, e.getValue());
-                xyz.add(BlockPos.getX(p)); xyz.add(BlockPos.getY(p)); xyz.add(BlockPos.getZ(p));
-                out.add(e.getValue().isAir() ? AIR : BlockStateParser.serialize(e.getValue()));
+                var entry = it.next();
+                long position = entry.getLongKey();
+                put(bySection, position, entry.getValue());
+                changed(SectionPos.blockToSection(position));
+                stamps.put(position, System.currentTimeMillis());
+                if (GhostMode.active()) apply(mc.level, position, entry.getValue());
+                xyz.add(BlockPos.getX(position)); xyz.add(BlockPos.getY(position)); xyz.add(BlockPos.getZ(position));
+                out.add(serialize(entry.getValue()));
             }
         blueprint(mc, xyz.toIntArray(), out.toArray(String[]::new));
         return true;
@@ -641,8 +649,8 @@ public final class GhostLayer {
     /** Merge {@code cells} into {@code into}, overwriting overlapping positions. */
     static void merge(Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> into, Long2ObjectOpenHashMap<BlockState> cells) {
         for (var it = cells.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
-            var e = it.next();
-            put(into, e.getLongKey(), e.getValue());
+            var entry = it.next();
+            put(into, entry.getLongKey(), entry.getValue());
         }
     }
 
@@ -658,19 +666,14 @@ public final class GhostLayer {
             merge(other, cells);
             Files.createDirectories(DIR);
             write(file, other);
-        } catch (IOException e) {
-            Ghostwright.LOG.warn("Could not move into {}", file, e);
+        } catch (IOException exception) {
+            Ghostwright.LOG.warn("Could not move into {}", file, exception);
             return 0;
         }
         AxiomBridge.clearGhostHistory();
         LocalHistory.clear();
         for (long packed : cells.keySet().toLongArray()) {
-            long section = SectionPos.blockToSection(packed);
-            Long2ObjectOpenHashMap<BlockState> mine = bySection.get(section);
-            if (mine != null && mine.remove(packed) != null) {
-                if (mine.isEmpty()) bySection.remove(section);
-                changed(section);
-            }
+            removeCell(SectionPos.blockToSection(packed), packed);
             unapply(mc.level, packed);
         }
         return cells.size();
@@ -686,8 +689,8 @@ public final class GhostLayer {
         try {
             Files.createDirectories(DIR);
             Files.writeString(DIR.resolve(key + ".slot"), Integer.toString(target));
-        } catch (IOException e) {
-            Ghostwright.LOG.warn("Could not remember the active slot", e);
+        } catch (IOException exception) {
+            Ghostwright.LOG.warn("Could not remember the active slot", exception);
         }
         restoreAll(mc.level);
         unload(); // saves the old slot

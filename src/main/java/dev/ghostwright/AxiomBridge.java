@@ -12,7 +12,7 @@ import java.util.List;
  * so a renamed class, field or method only turns the matching feature off (one warning) instead of crashing.
  */
 public final class AxiomBridge {
-    private static final String AX = "com.moulberry.axiom.";
+    private static final String AXIOM_PACKAGE = "com.moulberry.axiom.";
 
     /** History isolation resolved; ghost mode refuses to start without it. */
     private static boolean history;
@@ -29,37 +29,37 @@ public final class AxiomBridge {
     static void init() {
         if (!GhostOperations.AXIOM) return; // every feature flag stays off
         List<String> missing = new ArrayList<>();
-        Class<?> disp = cls("world_modification.Dispatcher", missing);
-        Class<?> buf = cls("world_modification.HistoryBuffer", missing);
+        Class<?> dispatcher = cls("world_modification.Dispatcher", missing);
+        Class<?> historyBuffer = cls("world_modification.HistoryBuffer", missing);
         Class<?> entry = cls("world_modification.HistoryEntry", missing);
-        fHistory = field(disp, "history", buf, true, missing);
-        fSelHistory = field(disp, "activeSelectionHistory", buf, false, missing);
-        fSelStart = field(disp, "activeSelectionHistoryStart", int.class, true, missing);
-        fHistoryId = field(disp, "historyIdentifier", String.class, true, missing);
-        fPending = field(disp, "pendingHistoryIdentifier", String.class, true, missing);
-        newBuffer = ctor(buf, missing);
-        bSize = method(buf, "getSize", false, missing);
-        bGet = method(buf, "getHistoryEntry", false, missing, int.class);
-        bPos = method(buf, "getPosition", false, missing);
-        bSetPos = method(buf, "unsafeSetPosition", false, missing, int.class);
-        bClear = method(buf, "clear", false, missing);
-        bPush = method(buf, "push", false, missing, entry);
+        fHistory = field(dispatcher, "history", historyBuffer, true, missing);
+        fSelHistory = field(dispatcher, "activeSelectionHistory", historyBuffer, false, missing);
+        fSelStart = field(dispatcher, "activeSelectionHistoryStart", int.class, true, missing);
+        fHistoryId = field(dispatcher, "historyIdentifier", String.class, true, missing);
+        fPending = field(dispatcher, "pendingHistoryIdentifier", String.class, true, missing);
+        newBuffer = ctor(historyBuffer, missing);
+        bSize = method(historyBuffer, "getSize", false, missing);
+        bGet = method(historyBuffer, "getHistoryEntry", false, missing, int.class);
+        bPos = method(historyBuffer, "getPosition", false, missing);
+        bSetPos = method(historyBuffer, "unsafeSetPosition", false, missing, int.class);
+        bClear = method(historyBuffer, "clear", false, missing);
+        bPush = method(historyBuffer, "push", false, missing, entry);
         // Loading Dispatcher above applied DispatcherMixin; MixinPlugin verified the hooks landed.
-        if (disp != null && !MixinPlugin.dispatcherHooked) missing.add("Dispatcher hooks (applyBlockBuffer/applyBiomeBuffer/tryLoadHistory)");
+        if (dispatcher != null && !MixinPlugin.dispatcherHooked) missing.add("Dispatcher hooks (applyBlockBuffer/applyBiomeBuffer/tryLoadHistory)");
         history = missing.isEmpty();
 
         int before = missing.size();
         Class<?> client = cls("AxiomClient", missing);
-        Class<?> sc = cls("ServerConfig", missing);
-        fServerConfig = field(client, "serverConfig", sc, true, missing);
-        createDefault = method(sc, "createDefault", true, missing);
+        Class<?> serverConfigClass = cls("ServerConfig", missing);
+        fServerConfig = field(client, "serverConfig", serverConfigClass, true, missing);
+        createDefault = method(serverConfigClass, "createDefault", true, missing);
         serverConfig = missing.size() == before;
 
         before = missing.size();
-        Class<?> set = cls("restrictions.AxiomPermissionSet", missing);
-        Class<?> restr = cls("restrictions.ClientRestrictions", missing);
-        fPerms = field(restr, "permissions", set, true, missing);
-        fPermAll = field(set, "ALL", set, false, missing);
+        Class<?> permissionSet = cls("restrictions.AxiomPermissionSet", missing);
+        Class<?> restrictions = cls("restrictions.ClientRestrictions", missing);
+        fPerms = field(restrictions, "permissions", permissionSet, true, missing);
+        fPermAll = field(permissionSet, "ALL", permissionSet, false, missing);
         permissions = missing.size() == before;
 
         before = missing.size();
@@ -72,11 +72,11 @@ public final class AxiomBridge {
         flags = missing.size() == before;
 
         before = missing.size();
-        Class<?> ui = cls("editor.EditorUI", missing);
-        Class<?> integ = cls("integration.ServerIntegration", missing);
-        editorEnabled = method(ui, "isEnabled", true, missing);
-        editorDisable = method(ui, "disable", true, missing);
-        sendPending = method(integ, "sendPendingUpdates", true, missing);
+        Class<?> editorUi = cls("editor.EditorUI", missing);
+        Class<?> integration = cls("integration.ServerIntegration", missing);
+        editorEnabled = method(editorUi, "isEnabled", true, missing);
+        editorDisable = method(editorUi, "disable", true, missing);
+        sendPending = method(integration, "sendPendingUpdates", true, missing);
         editor = missing.size() == before;
 
         if (!missing.isEmpty()) {
@@ -114,9 +114,9 @@ public final class AxiomBridge {
         if (!history || stashed) return history;
         try {
             Object sel = fSelHistory.get(null);
-            int n = (int) bSize.invoke(sel);
-            Object[] entries = new Object[n];
-            for (int i = 0; i < n; i++) entries[i] = bGet.invoke(sel, i);
+            int entryCount = (int) bSize.invoke(sel);
+            Object[] entries = new Object[entryCount];
+            for (int index = 0; index < entryCount; index++) entries[index] = bGet.invoke(sel, index);
             sSelEntries = entries;
             sSelPos = (int) bPos.invoke(sel);
             sHistory = fHistory.get(null);
@@ -132,8 +132,8 @@ public final class AxiomBridge {
             bClear.invoke(sel);
             fSelStart.setInt(null, 0);
             return true;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            Ghostwright.LOG.error("Could not isolate Axiom history; ghost mode refused", e);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
+            Ghostwright.LOG.error("Could not isolate Axiom history; ghost mode refused", exception);
             restoreHistory();
             return false;
         }
@@ -147,13 +147,13 @@ public final class AxiomBridge {
             fHistory.set(null, sHistory);
             Object sel = fSelHistory.get(null);
             bClear.invoke(sel);
-            for (Object e : sSelEntries) bPush.invoke(sel, e);
+            for (Object entry : sSelEntries) bPush.invoke(sel, entry);
             bSetPos.invoke(sel, Math.min(sSelPos, (int) bSize.invoke(sel)));
             fSelStart.setInt(null, sSelStart);
             fPending.set(null, sPending);
             fHistoryId.set(null, sHistoryId);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            Ghostwright.LOG.error("Could not fully restore Axiom history", e);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
+            Ghostwright.LOG.error("Could not fully restore Axiom history", exception);
         } finally {
             sHistory = null;
             sSelEntries = null;
@@ -172,8 +172,8 @@ public final class AxiomBridge {
             bClear.invoke(fHistory.get(null));
             bClear.invoke(fSelHistory.get(null));
             fSelStart.setInt(null, 0);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            throw new IllegalStateException("Could not clear ghost history on world change", e);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
+            throw new IllegalStateException("Could not clear ghost history on world change", exception);
         }
     }
 
@@ -190,9 +190,9 @@ public final class AxiomBridge {
                     fServerConfig.set(null, createDefault.invoke(null));
                     injectedConfig = true;
                 }
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
                 serverConfig = false;
-                Ghostwright.LOG.warn("Axiom server config injection failed; disabled", e);
+                Ghostwright.LOG.warn("Axiom server config injection failed; disabled", exception);
             }
         }
         if (permissions) {
@@ -201,9 +201,9 @@ public final class AxiomBridge {
                 savedPerms = fPerms.get(null);
                 fPerms.set(null, all);
                 swappedPerms = true;
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
                 permissions = false;
-                Ghostwright.LOG.warn("Axiom permission override failed; disabled", e);
+                Ghostwright.LOG.warn("Axiom permission override failed; disabled", exception);
             }
         }
         // ClientEvents' tick returns early (consuming every Axiom keybind, incl. N and Alt) unless the server
@@ -211,12 +211,12 @@ public final class AxiomBridge {
         // remotelyDisabled is deliberately left alone.
         if (flags) {
             try {
-                for (int i = 0; i < 4; i++) savedFlags[i] = fFlags[i].getBoolean(null);
+                for (int flag = 0; flag < 4; flag++) savedFlags[flag] = fFlags[flag].getBoolean(null);
                 swappedFlags = true;
-                for (int i = 0; i < 4; i++) fFlags[i].setBoolean(null, GRANTED[i]);
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                for (int flag = 0; flag < 4; flag++) fFlags[flag].setBoolean(null, GRANTED[flag]);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
                 flags = false;
-                Ghostwright.LOG.warn("Axiom server-support flag override failed; disabled", e);
+                Ghostwright.LOG.warn("Axiom server-support flag override failed; disabled", exception);
             }
         }
     }
@@ -230,8 +230,8 @@ public final class AxiomBridge {
         try {
             if ((boolean) editorEnabled.invoke(null)) editorDisable.invoke(null);
             sendPending.invoke(null);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            Ghostwright.LOG.warn("Could not close Axiom editor", e);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
+            Ghostwright.LOG.warn("Could not close Axiom editor", exception);
         }
     }
 
@@ -239,9 +239,9 @@ public final class AxiomBridge {
         try {
             if (injectedConfig) fServerConfig.set(null, null);
             if (swappedPerms) fPerms.set(null, savedPerms);
-            if (swappedFlags) for (int i = 0; i < 4; i++) fFlags[i].setBoolean(null, savedFlags[i]);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            Ghostwright.LOG.warn("Could not restore Axiom config/permissions", e);
+            if (swappedFlags) for (int flag = 0; flag < 4; flag++) fFlags[flag].setBoolean(null, savedFlags[flag]);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
+            Ghostwright.LOG.warn("Could not restore Axiom config/permissions", exception);
         }
         injectedConfig = swappedPerms = swappedFlags = false;
         savedPerms = null;
@@ -251,8 +251,8 @@ public final class AxiomBridge {
 
     private static Class<?> cls(String name, List<String> missing) {
         try {
-            return Class.forName(AX + name, false, AxiomBridge.class.getClassLoader());
-        } catch (ClassNotFoundException | LinkageError e) {
+            return Class.forName(AXIOM_PACKAGE + name, false, AxiomBridge.class.getClassLoader());
+        } catch (ClassNotFoundException | LinkageError exception) {
             missing.add(name);
             return null;
         }
@@ -261,11 +261,11 @@ public final class AxiomBridge {
     private static Field field(Class<?> owner, String name, Class<?> type, boolean writable, List<String> missing) {
         try {
             if (owner != null && type != null) {
-                Field f = owner.getDeclaredField(name);
-                int mod = f.getModifiers();
-                if (f.getType() == type && Modifier.isStatic(mod) && !(writable && Modifier.isFinal(mod))) {
-                    f.setAccessible(true);
-                    return f;
+                Field candidate = owner.getDeclaredField(name);
+                int modifiers = candidate.getModifiers();
+                if (candidate.getType() == type && Modifier.isStatic(modifiers) && !(writable && Modifier.isFinal(modifiers))) {
+                    candidate.setAccessible(true);
+                    return candidate;
                 }
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
@@ -277,11 +277,11 @@ public final class AxiomBridge {
     private static Method method(Class<?> owner, String name, boolean isStatic, List<String> missing, Class<?>... params) {
         try {
             if (owner != null) {
-                for (Class<?> p : params) if (p == null) throw new NoSuchMethodException();
-                Method m = owner.getDeclaredMethod(name, params);
-                if (Modifier.isStatic(m.getModifiers()) == isStatic) {
-                    m.setAccessible(true);
-                    return m;
+                for (Class<?> parameterType : params) if (parameterType == null) throw new NoSuchMethodException();
+                Method candidate = owner.getDeclaredMethod(name, params);
+                if (Modifier.isStatic(candidate.getModifiers()) == isStatic) {
+                    candidate.setAccessible(true);
+                    return candidate;
                 }
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
@@ -293,9 +293,9 @@ public final class AxiomBridge {
     private static Constructor<?> ctor(Class<?> owner, List<String> missing) {
         try {
             if (owner != null) {
-                Constructor<?> c = owner.getDeclaredConstructor();
-                c.setAccessible(true);
-                return c;
+                Constructor<?> constructor = owner.getDeclaredConstructor();
+                constructor.setAccessible(true);
+                return constructor;
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
         }

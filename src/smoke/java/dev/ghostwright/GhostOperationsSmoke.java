@@ -4,6 +4,7 @@ import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.fabricmc.loader.impl.FabricLoaderImpl;
 import net.minecraft.SharedConstants;
@@ -71,7 +72,7 @@ public final class GhostOperationsSmoke {
             }
             Field stampField = GhostLayer.class.getDeclaredField("stamps");
             stampField.setAccessible(true);
-            var stamps = (it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap) stampField.get(null);
+            var stamps = (Long2LongOpenHashMap) stampField.get(null);
             stamps.clear();
             stamps.put(placed.asLong(), 10_000L);
             stamps.put(deleted.asLong(), 1_000L);
@@ -88,9 +89,9 @@ public final class GhostOperationsSmoke {
             for (var section : sections.long2ObjectEntrySet())
                 require(decoded.get(section.getLongKey()).equals(section.getValue()), "book round trip changed cells");
             var big = new Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>>();
-            for (int i = 0; i < 20000; i++) put(big, new BlockPos(i % 100, 64 + i / 10000, i / 100 % 100), i % 7 == 0 ? Blocks.STONE.defaultBlockState() : Blocks.OAK_PLANKS.defaultBlockState());
+            for (int index = 0; index < 20000; index++) put(big, new BlockPos(index % 100, 64 + index / 10000, index / 100 % 100), index % 7 == 0 ? Blocks.STONE.defaultBlockState() : Blocks.OAK_PLANKS.defaultBlockState());
             var bigPages = GhostBook.encode(big);
-            require(pages.stream().allMatch(x -> x.length() <= GhostBook.MAX_PAGE_LENGTH), "page too long");
+            require(pages.stream().allMatch(page -> page.length() <= GhostBook.MAX_PAGE_LENGTH), "page too long");
             require(GhostBook.decode(bigPages).size() == big.size(), "big book round trip failed");
             System.out.println("book: 20000 dense cells -> " + bigPages.size() + " pages");
             stamps.clear();

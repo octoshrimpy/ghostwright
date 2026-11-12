@@ -4,9 +4,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.fabricmc.loader.impl.FabricLoaderImpl;
 import net.minecraft.SharedConstants;
+import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 
 /** Runs with Axiom, Buildprint and ModMenu off the classpath: core classes must link and the local history must work. */
 public final class SoftDepsSmoke {
@@ -30,7 +35,7 @@ public final class SoftDepsSmoke {
         AxiomBridge.clearGhostHistory();
         AxiomBridge.revoke();
         check(!GhostOperations.canConvert() && !GhostOperations.canEdit(null), "Axiom-only actions off");
-        check(!GhostMode.serverEvent(false, "teleport", new net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket(0)),
+        check(!GhostMode.serverEvent(false, "teleport", new ClientboundSetHeldSlotPacket(0)),
             "server packets apply outside ghost mode");
 
         ArrayList<String> log = new ArrayList<>();
@@ -45,18 +50,18 @@ public final class SoftDepsSmoke {
         check(GhostOperations.canRedo(), "redo available");
         LocalHistory.push("d", () -> {}, () -> {});
         check(!GhostOperations.canRedo() && GhostOperations.recent().size() == 2, "new edit drops redo");
-        for (int i = 0; i < 1100; i++) LocalHistory.push("x", () -> {}, () -> {});
+        for (int pushed = 0; pushed < 1100; pushed++) LocalHistory.push("x", () -> {}, () -> {});
         check(GhostOperations.recent().size() == 1000 && GhostOperations.position() == 999, "capped");
         LocalHistory.clear();
         check(!GhostOperations.canUndo() && !GhostOperations.canRedo(), "cleared");
-        var cells = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<net.minecraft.world.level.block.state.BlockState>();
-        var stone = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
-        var dirt = net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState();
-        var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+        var cells = new Long2ObjectOpenHashMap<BlockState>();
+        var stone = Blocks.STONE.defaultBlockState();
+        var dirt = Blocks.DIRT.defaultBlockState();
+        var air = Blocks.AIR.defaultBlockState();
         cells.put(1, stone); cells.put(2, stone); cells.put(3, stone); cells.put(4, stone); cells.put(5, dirt); cells.put(6, air);
-        var need = Materials.needed(List.of(cells), p -> p == 4 ? stone : air);
+        var need = Materials.needed(List.of(cells), position -> position == 4 ? stone : air);
         check(need.size() == 2 && need.getInt(stone.getBlock().asItem()) == 3 && need.getInt(dirt.getBlock().asItem()) == 1, "materials count");
-        var rows = Materials.rows(need, new net.minecraft.world.item.ItemStack[0]);
+        var rows = Materials.rows(need, new ItemStack[0]);
         check(rows.getFirst().need() == 3 && rows.getFirst().item() == stone.getBlock().asItem() && rows.getLast().have() == 0, "materials rows"); // have-count untested: ItemStack needs bound components
         System.out.println("SoftDepsSmoke OK");
         System.exit(0); // Bootstrap leaves non-daemon threads

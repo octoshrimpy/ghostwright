@@ -31,31 +31,31 @@ final class PeerGhost extends RemotePlayer {
         setOldPosAndRot();
     }
 
-    /** Spawns or updates g; returns the live ghost, or null when there is no profile to draw it with. */
-    static PeerGhost update(PeerGhost g, String name, Vec3 at, float yRot, float xRot, float yHead, Pose pose,
+    /** Spawns or updates {@code ghost}; returns the live ghost, or null when there is no profile to draw it with. */
+    static PeerGhost update(PeerGhost ghost, String name, Vec3 at, float yRot, float xRot, float yHead, Pose pose,
                             boolean shift, ItemStack main, ItemStack off) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || mc.getConnection() == null) return remove(g);
-        if (g != null && (g.isRemoved() || g.level() != mc.level)) g = null;
-        if (g == null) {
+        if (mc.level == null || mc.getConnection() == null) return remove(ghost);
+        if (ghost != null && (ghost.isRemoved() || ghost.level() != mc.level)) ghost = null;
+        if (ghost == null) {
             PlayerInfo info = mc.getConnection().getPlayerInfo(name);
             if (info == null) return null;
-            g = new PeerGhost(mc.level, info.getProfile(), at);
-            mc.level.addEntity(g);
+            ghost = new PeerGhost(mc.level, info.getProfile(), at);
+            mc.level.addEntity(ghost);
         }
-        g.moveOrInterpolateTo(at, yRot, xRot);
-        g.lerpHeadTo(yHead, 3);
-        g.wanted = pose;
-        g.updatePlayerPose(); // also applied here: not every tick path re-derives the pose
-        g.setShiftKeyDown(shift);
-        g.setItemSlot(EquipmentSlot.MAINHAND, main);
-        g.setItemSlot(EquipmentSlot.OFFHAND, off);
-        return g;
+        ghost.moveOrInterpolateTo(at, yRot, xRot);
+        ghost.lerpHeadTo(yHead, 3);
+        ghost.wanted = pose;
+        ghost.updatePlayerPose(); // also applied here: not every tick path re-derives the pose
+        ghost.setShiftKeyDown(shift);
+        ghost.setItemSlot(EquipmentSlot.MAINHAND, main);
+        ghost.setItemSlot(EquipmentSlot.OFFHAND, off);
+        return ghost;
     }
 
-    static PeerGhost remove(PeerGhost g) {
-        if (g != null && g.level() instanceof ClientLevel l && l.getEntity(g.getId()) == g)
-            l.removeEntity(g.getId(), Entity.RemovalReason.DISCARDED);
+    static PeerGhost remove(PeerGhost ghost) {
+        if (ghost != null && ghost.level() instanceof ClientLevel clientLevel && clientLevel.getEntity(ghost.getId()) == ghost)
+            clientLevel.removeEntity(ghost.getId(), Entity.RemovalReason.DISCARDED);
         return null;
     }
 
@@ -68,8 +68,8 @@ final class PeerGhost extends RemotePlayer {
 
     @Override
     protected PlayerInfo getPlayerInfo() {
-        var c = Minecraft.getInstance().getConnection();
-        return c == null ? null : c.getPlayerInfo(owner);
+        var connection = Minecraft.getInstance().getConnection();
+        return connection == null ? null : connection.getPlayerInfo(owner);
     }
 
     @Override public boolean isPickable() { return false; }

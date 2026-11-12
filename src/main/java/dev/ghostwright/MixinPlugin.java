@@ -41,9 +41,9 @@ public final class MixinPlugin implements IMixinConfigPlugin {
     private static boolean calls(ClassNode cls, String nameAndDesc) {
         int paren = nameAndDesc.indexOf('(');
         String name = nameAndDesc.substring(0, paren), desc = nameAndDesc.substring(paren);
-        for (MethodNode m : cls.methods) {
-            if (!m.name.equals(name) || !m.desc.equals(desc)) continue;
-            for (AbstractInsnNode insn : m.instructions)
+        for (MethodNode method : cls.methods) {
+            if (!method.name.equals(name) || !method.desc.equals(desc)) continue;
+            for (AbstractInsnNode insn : method.instructions)
                 if (insn instanceof MethodInsnNode call && call.name.contains("ghostwright$")) return true;
         }
         return false;

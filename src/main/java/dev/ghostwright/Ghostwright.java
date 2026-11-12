@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.input.KeyEvent;
@@ -55,7 +56,7 @@ public final class Ghostwright implements ClientModInitializer {
             if (!GhostWand.ctrl()) while (mc.options.keyUse.consumeClick()) GhostWand.click(1);
             while (mc.options.keyPickItem.consumeClick()) GhostWand.click(2);
         });
-        net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT.register((mc, screen, w, h) -> GhostBook.offerImport(mc, screen, w, h));
+        ScreenEvents.AFTER_INIT.register((mc, screen, width, height) -> GhostBook.offerImport(mc, screen, width, height));
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             while (toggle.consumeClick()) GhostMode.toggle(mc);
             GhostBook.tickPreview(mc);
@@ -81,9 +82,9 @@ public final class Ghostwright implements ClientModInitializer {
             GhostLayer.chunkLoaded(level, chunk.getPos().x(), chunk.getPos().z());
             DeletionRenderer.chunkLoaded(level, chunk.getPos().x(), chunk.getPos().z());
         });
-        ClientCommandRegistrationCallback.EVENT.register((d, ctx) -> Link.register(d));
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> Link.register(dispatcher));
         ClientReceiveMessageEvents.ALLOW_CHAT.register((msg, signed, profile, bound, time) -> !Link.onChat(msg, profile == null ? null : profile.name()));
         ClientReceiveMessageEvents.ALLOW_GAME.register((msg, overlay) -> !Link.onChat(msg, null));
-        LevelRenderEvents.END_MAIN.register(ctx -> { DeletionRenderer.render(ctx); GhostSelection.render(ctx); }); // BEFORE_GIZMOS runs at submit time, before the main pass clears the target
+        LevelRenderEvents.END_MAIN.register(context -> { DeletionRenderer.render(context); GhostSelection.render(context); }); // BEFORE_GIZMOS runs at submit time, before the main pass clears the target
     }
 }

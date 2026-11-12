@@ -2,17 +2,19 @@ package dev.ghostwright;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
+import java.util.Arrays;
 import java.util.List;
 import javax.crypto.SecretKey;
 
 /** Standalone check of the co-op handshake crypto and whisper sender detection. */
 public final class LinkSmoke {
     public static void main(String[] args) throws Exception {
-        KeyPair a = Link.keys(), b = Link.keys(), eve = Link.keys();
-        byte[] pubA = Link.raw(a), pubB = Link.raw(b);
-        SecretKey inviter = Link.agree(a, pubB, pubA, pubB), invitee = Link.agree(b, pubA, pubA, pubB);
+        KeyPair inviterKeys = Link.keys(), inviteeKeys = Link.keys(), eve = Link.keys();
+        byte[] pubA = Link.raw(inviterKeys), pubB = Link.raw(inviteeKeys);
+        SecretKey inviter = Link.agree(inviterKeys, pubB, pubA, pubB), invitee = Link.agree(inviteeKeys, pubA, pubA, pubB);
         InetSocketAddress addr = new InetSocketAddress(InetAddress.getByAddress(new byte[] {(byte) 203, 0, 113, 7}), 54321);
 
         InetSocketAddress addr6 = new InetSocketAddress(InetAddress.getByName("2001:db8::7"), 54322);
@@ -24,8 +26,8 @@ public final class LinkSmoke {
         check(sealed.length == 12 + 28 + 16, "sealed size");
         check(Link.globalV6(addr6.getAddress().getAddress()) && !Link.globalV6(InetAddress.getByName("fe80::1").getAddress())
             && !Link.globalV6(InetAddress.getByName("fd00::1").getAddress()), "global IPv6 only");
-        for (int i = 0; i + 4 <= sealed.length; i++)
-            check(!(sealed[i] == (byte) 203 && sealed[i + 1] == 0 && sealed[i + 2] == 113 && sealed[i + 3] == 7), "plain IP in payload");
+        for (int offset = 0; offset + 4 <= sealed.length; offset++)
+            check(!(sealed[offset] == (byte) 203 && sealed[offset + 1] == 0 && sealed[offset + 2] == 113 && sealed[offset + 3] == 7), "plain IP in payload");
 
         rejects(() -> Link.unseal(inviter, 'C', sealed, 0), "A replayed as C");
         rejects(() -> Link.unseal(Link.agree(eve, pubA, pubA, Link.raw(eve)), 'A', sealed, 0), "third party key");
@@ -47,15 +49,15 @@ public final class LinkSmoke {
             && !Session.sane(4e7, 64, 0, 0, 0, 0, 0, 0, 0, 10) && !Session.sane(0, 64, 0, 0, 0, 0, 99, 0, 0, 10)
             && !Session.sane(0, 64, 0, 0, 0, 0, 0, 10, 0, 10) && !Session.sane(0, 64, 0, 0, 0, 0, 0, 0, -1, 10), "peer state rejected");
         byte[] tx = new byte[12]; tx[0] = 7;
-        java.nio.ByteBuffer st = java.nio.ByteBuffer.allocate(32).putShort((short) 0x0101).putShort((short) 12).putInt(0x2112A442).put(tx)
+        ByteBuffer stunReply = ByteBuffer.allocate(32).putShort((short) 0x0101).putShort((short) 12).putInt(0x2112A442).put(tx)
             .putShort((short) 0x0020).putShort((short) 8).put((byte) 0).put((byte) 1).putShort((short) (24455 ^ 0x2112))
             .put((byte) (1 ^ 0x21)).put((byte) (2 ^ 0x12)).put((byte) (3 ^ 0xA4)).put((byte) (4 ^ 0x42));
-        byte[] reply = st.array();
+        byte[] reply = stunReply.array();
         check(Link.stunReply(reply, 32, tx), "stun reply ok");
-        check(new java.net.InetSocketAddress("1.2.3.4", 24455).equals(Link.stunAddress(reply, 32)), "stun xor address");
-        byte[] stray = java.nio.ByteBuffer.allocate(59).putInt(Session.MAGIC).putInt(1).put((byte) 'S').array();
+        check(new InetSocketAddress("1.2.3.4", 24455).equals(Link.stunAddress(reply, 32)), "stun xor address");
+        byte[] stray = ByteBuffer.allocate(59).putInt(Session.MAGIC).putInt(1).put((byte) 'S').array();
         check(!Link.stunReply(stray, 59, tx) && !Link.stunReply(reply, 32, new byte[12]), "stray packet skipped");
-        check(Link.stunAddress(java.util.Arrays.copyOf(reply, 26), 26) == null, "truncated attribute");
+        check(Link.stunAddress(Arrays.copyOf(reply, 26), 26) == null, "truncated attribute");
         System.out.println("LinkSmoke OK");
     }
 

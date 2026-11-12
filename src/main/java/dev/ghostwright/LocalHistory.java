@@ -24,7 +24,8 @@ final class LocalHistory {
 
     static List<GhostOperations.Recent> recent() {
         ArrayList<GhostOperations.Recent> result = new ArrayList<>();
-        for (int i = entries.size() - 1; i >= 0; i--) result.add(new GhostOperations.Recent(i, entries.get(i), entries.get(i).description()));
+        for (int index = entries.size() - 1; index >= 0; index--)
+            result.add(new GhostOperations.Recent(index, entries.get(index), entries.get(index).description()));
         return List.copyOf(result);
     }
 

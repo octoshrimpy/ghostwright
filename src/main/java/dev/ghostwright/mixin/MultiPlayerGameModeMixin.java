@@ -5,6 +5,7 @@ import dev.ghostwright.GhostWand;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
@@ -25,7 +26,7 @@ abstract class MultiPlayerGameModeMixin {
     private void ghostwright$pickBlock(BlockPos pos, boolean includeData, CallbackInfo ci) {
         if (!GhostMode.active()) return;
         ci.cancel();
-        if (dev.ghostwright.GhostWand.click(2)) return; // wand: extend the box instead of picking
+        if (GhostWand.click(2)) return; // wand: extend the box instead of picking
         if (minecraft.level != null)
             ghostwright$give(minecraft.level.getBlockState(pos).getCloneItemStack(minecraft.level, pos, includeData));
     }
@@ -40,17 +41,17 @@ abstract class MultiPlayerGameModeMixin {
     /** Same as the server: reuse a matching slot, else add to the hotbar (replaces the held slot if full). */
     private void ghostwright$give(ItemStack stack) {
         if (stack == null || stack.isEmpty() || minecraft.player == null) return;
-        Inventory inv = minecraft.player.getInventory();
-        int slot = inv.findSlotMatchingItem(stack);
+        Inventory inventory = minecraft.player.getInventory();
+        int slot = inventory.findSlotMatchingItem(stack);
         if (slot != -1) {
-            if (Inventory.isHotbarSlot(slot)) inv.setSelectedSlot(slot);
-            else inv.pickSlot(slot);
-        } else inv.addAndPickItem(stack);
+            if (Inventory.isHotbarSlot(slot)) inventory.setSelectedSlot(slot);
+            else inventory.pickSlot(slot);
+        } else inventory.addAndPickItem(stack);
     }
 
     // Wand never breaks: held attack (continueDestroyBlock) and Axiom's own breaking all funnel through these.
     @Inject(method = {"startDestroyBlock", "continueDestroyBlock"}, at = @At("HEAD"), cancellable = true)
-    private void ghostwright$wandNoBreak(BlockPos pos, net.minecraft.core.Direction dir, CallbackInfoReturnable<Boolean> cir) {
+    private void ghostwright$wandNoBreak(BlockPos pos, Direction dir, CallbackInfoReturnable<Boolean> cir) {
         if (GhostWand.held()) cir.setReturnValue(false);
     }
 

@@ -36,11 +36,11 @@ public final class AxiomOperations {
     public static void redirect(BlockBuffer buffer) {
         try {
             redirect0(buffer);
-        } catch (LinkageError e) {
-            if (!broken) Ghostwright.LOG.warn("Axiom BlockBuffer API changed; ghost edits are dropped", e);
+        } catch (LinkageError exception) {
+            if (!broken) Ghostwright.LOG.warn("Axiom BlockBuffer API changed; ghost edits are dropped", exception);
             broken = true;
-            var p = Minecraft.getInstance().player;
-            if (p != null) p.sendOverlayMessage(Component.translatable("ghostwright.axiom_incompatible"));
+            var player = Minecraft.getInstance().player;
+            if (player != null) player.sendOverlayMessage(Component.translatable("ghostwright.axiom_incompatible"));
         }
     }
 
@@ -52,10 +52,10 @@ public final class AxiomOperations {
         IntArrayList xyz = new IntArrayList();
         ArrayList<String> states = new ArrayList<>();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        buffer.forEach((x, y, z, state) -> {
+        buffer.forEach((blockX, blockY, blockZ, state) -> {
             if (state == BlockBuffer.EMPTY_STATE) return;
-            xyz.add(x); xyz.add(y); xyz.add(z);
-            states.add(GhostLayer.edit(level, BlockPos.asLong(x, y, z), pos.set(x, y, z), state));
+            xyz.add(blockX); xyz.add(blockY); xyz.add(blockZ);
+            states.add(GhostLayer.edit(level, BlockPos.asLong(blockX, blockY, blockZ), pos.set(blockX, blockY, blockZ), state));
         });
         GhostLayer.blueprint(mc, xyz.toIntArray(), states.toArray(String[]::new));
     }
@@ -63,10 +63,10 @@ public final class AxiomOperations {
     /** The history push applies the ghost state. */
     static void pushBlocks(List<BlockPos> at, List<BlockState> before, List<BlockState> after, String description) {
         BlockBuffer forwards = new BlockBuffer(), backwards = new BlockBuffer();
-        for (int i = 0; i < at.size(); i++) {
-            BlockPos pos = at.get(i);
-            forwards.set(pos.getX(), pos.getY(), pos.getZ(), after.get(i));
-            backwards.set(pos.getX(), pos.getY(), pos.getZ(), before.get(i));
+        for (int index = 0; index < at.size(); index++) {
+            BlockPos pos = at.get(index);
+            forwards.set(pos.getX(), pos.getY(), pos.getZ(), after.get(index));
+            backwards.set(pos.getX(), pos.getY(), pos.getZ(), before.get(index));
         }
         Dispatcher.push(new HistoryEntry<BlockOrBiomeBuffer>(forwards, backwards, at.getFirst().immutable(),
             description, 0, HistoryEntry.MODIFIER_CAN_BE_UNDONE_INGAME, null));
@@ -150,8 +150,8 @@ public final class AxiomOperations {
             for (long packed : change.snapshot().keySet())
                 region.add(BlockPos.getX(packed), BlockPos.getY(packed), BlockPos.getZ(packed));
         } else if (payload instanceof BlockBuffer buffer) {
-            buffer.forEach((x, y, z, state) -> {
-                if (state != BlockBuffer.EMPTY_STATE) region.add(x, y, z);
+            buffer.forEach((blockX, blockY, blockZ, state) -> {
+                if (state != BlockBuffer.EMPTY_STATE) region.add(blockX, blockY, blockZ);
             });
         }
     }
@@ -163,5 +163,4 @@ public final class AxiomOperations {
     public static void openEditor() {
         if (GhostMode.active()) EditorUI.enable();
     }
-
 }
