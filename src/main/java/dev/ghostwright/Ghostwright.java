@@ -61,6 +61,7 @@ public final class Ghostwright implements ClientModInitializer {
             GhostLayer.chunkLoaded(level, chunk.getPos().x(), chunk.getPos().z());
             DeletionRenderer.chunkLoaded(level, chunk.getPos().x(), chunk.getPos().z());
         });
+        LevelRenderEvents.COLLECT_SUBMITS.register(GhostEntities::render); // entities are drawn from submits, which END_MAIN is too late for
         LevelRenderEvents.END_MAIN.register(context -> { DeletionRenderer.render(context); GhostSelection.render(context); }); // BEFORE_GIZMOS runs at submit time, before the main pass clears the target
     }
 

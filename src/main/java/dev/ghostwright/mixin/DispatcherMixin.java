@@ -30,8 +30,12 @@ abstract class DispatcherMixin {
     /** Ghost metadata changes share Axiom's isolated undo stack, but never go through its world-write path. */
     @Inject(method = "apply(Lcom/moulberry/axiom/world_modification/BlockOrBiomeBuffer;Z)V", at = @At("HEAD"), cancellable = true, require = 0)
     private static void ghostwright$change(BlockOrBiomeBuffer buffer, boolean select, CallbackInfo ci) {
-        if (GhostMode.active() && buffer instanceof AxiomOperations.Change change) {
+        if (!GhostMode.active()) return;
+        if (buffer instanceof AxiomOperations.Change change) {
             GhostLayer.applyChange(change.snapshot(), change.discard());
+            ci.cancel();
+        } else if (buffer instanceof AxiomOperations.EntityChange change) {
+            change.action().run();
             ci.cancel();
         }
     }

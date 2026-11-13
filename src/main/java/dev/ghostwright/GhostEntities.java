@@ -1,0 +1,318 @@
+package dev.ghostwright;
+
+import it.unimi.dsi.fastutil.ints.IntSortedSet;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.client.renderer.entity.state.EntityRenderState;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.decoration.Cushion;
+import net.minecraft.world.entity.decoration.GlowItemFrame;
+import net.minecraft.world.entity.decoration.HangingEntity;
+import net.minecraft.world.entity.decoration.ItemFrame;
+import net.minecraft.world.entity.decoration.painting.Painting;
+import net.minecraft.world.item.ArmorStandItem;
+import net.minecraft.world.item.CushionItem;
+import net.minecraft.world.item.HangingEntityItem;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Ghost entities (cushions, paintings, item frames, armor stands) of the active slot. They exist only as saved entity
+ * data plus a client-only copy used for drawing and picking; nothing is ever added to the level or sent to the server.
+ * The count per block is unlimited, unlike vanilla's one hanging entity per spot.
+ */
+public final class GhostEntities {
+    private static final double RENDER_DISTANCE_MARGIN = 14;
+    private static final float FULL_PARTIAL_TICK = 1f;
+
+    /** The saved data is the source of truth; the live entity is rebuilt from it whenever the level changes. */
+    static final class Ghost {
+        final CompoundTag data;
+        final Vec3 position;
+        final long cell;
+        long stamp;
+        private Entity entity;
+        private ClientLevel entityLevel;
+
+        Ghost(CompoundTag data) {
+            this.data = data;
+            ListTag saved = data.getListOrEmpty("Pos");
+            position = new Vec3(saved.getDoubleOr(0, 0), saved.getDoubleOr(1, 0), saved.getDoubleOr(2, 0));
+            cell = BlockPos.containing(position).asLong();
+        }
+
+        static Ghost capture(Entity entity, ClientLevel level) {
+            TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
+            entity.save(output);
+            Ghost ghost = new Ghost(output.buildResult());
+            ghost.entity = entity;
+            ghost.entityLevel = level;
+            return ghost;
+        }
+
+        Entity entity(ClientLevel level) {
+            if (entityLevel != level) {
+                ValueInput input = TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), data);
+                entity = EntityType.by(input).flatMap(type -> EntityType.create(type, input, level, EntitySpawnReason.LOAD)).orElse(null);
+                entityLevel = level;
+            }
+            return entity;
+        }
+    }
+
+    private static final Long2ObjectOpenHashMap<ArrayList<Ghost>> byCell = new Long2ObjectOpenHashMap<>();
+    /** Other slots' entities, loaded only while the show-all-slots view is on. */
+    private static final ArrayList<Ghost> inactive = new ArrayList<>();
+
+    private GhostEntities() {}
+
+    // --- Store ---
+
+    static boolean isEmpty() {
+        return byCell.isEmpty();
+    }
+
+    private static List<Ghost> all() {
+        ArrayList<Ghost> result = new ArrayList<>();
+        for (ArrayList<Ghost> cell : byCell.values()) result.addAll(cell);
+        return result;
+    }
+
+    private static void insert(Ghost ghost) {
+        byCell.computeIfAbsent(ghost.cell, cell -> new ArrayList<>()).add(ghost);
+        ghost.stamp = System.currentTimeMillis();
+        GhostLayer.entitiesChanged();
+    }
+
+    private static void delete(Ghost ghost) {
+        ArrayList<Ghost> inCell = byCell.get(ghost.cell);
+        if (inCell == null || !inCell.remove(ghost)) return;
+        if (inCell.isEmpty()) byCell.remove(ghost.cell);
+        GhostLayer.entitiesChanged();
+    }
+
+    static void removeAll(List<Ghost> ghosts) {
+        ghosts.forEach(GhostEntities::delete);
+    }
+
+    static void clear() {
+        byCell.clear();
+        inactive.clear();
+    }
+
+    static List<Ghost> nearby(Vec3 center, int radius) {
+        double limit = (double) radius * radius;
+        return all().stream().filter(ghost -> ghost.position.distanceToSqr(center) <= limit).toList();
+    }
+
+    static List<Ghost> since(long since) {
+        return all().stream().filter(ghost -> ghost.stamp >= since).toList();
+    }
+
+    static void addLevels(IntSortedSet into) {
+        for (long cell : byCell.keySet()) into.add(BlockPos.getY(cell));
+        if (Config.INSTANCE.showAllSlots) for (Ghost ghost : inactive) into.add(BlockPos.getY(ghost.cell));
+    }
+
+    // --- Files: <slot file>.entities ---
+
+    static void load(Path file) throws IOException {
+        for (CompoundTag data : LayerStorage.readEntities(file)) {
+            Ghost ghost = new Ghost(data);
+            byCell.computeIfAbsent(ghost.cell, cell -> new ArrayList<>()).add(ghost);
+        }
+    }
+
+    static void save(Path file) throws IOException {
+        LayerStorage.writeEntities(file, all().stream().map(ghost -> ghost.data).toList());
+    }
+
+    /** Reload the other slots' entities for the show-all-slots view; a null key just empties it. */
+    static void loadInactive(String key, int activeSlot) {
+        inactive.clear();
+        if (key == null) return;
+        for (int slotNumber = 1; slotNumber <= GhostLayer.MAX_SLOT; slotNumber++) {
+            if (slotNumber == activeSlot) continue;
+            Path file = LayerStorage.entityFile(key, slotNumber);
+            try {
+                for (CompoundTag data : LayerStorage.readEntities(file)) inactive.add(new Ghost(data));
+            } catch (IOException exception) {
+                Ghostwright.LOG.warn("Could not read {}", file, exception);
+            }
+        }
+    }
+
+    /** Add entities to another slot's file; the caller removes them from the active layer. */
+    static void appendToFile(Path file, List<Ghost> ghosts) throws IOException {
+        ArrayList<CompoundTag> saved = new ArrayList<>(LayerStorage.readEntities(file));
+        for (Ghost ghost : ghosts) saved.add(ghost.data);
+        Files.createDirectories(file.getParent());
+        LayerStorage.writeEntities(file, saved);
+    }
+
+    // --- Undoable edits ---
+
+    private static void change(List<Ghost> ghosts, boolean adding, BlockPos center, Component description) {
+        Runnable apply = () -> ghosts.forEach(GhostEntities::insert);
+        Runnable revert = () -> removeAll(ghosts);
+        Runnable redo = adding ? apply : revert;
+        Runnable undo = adding ? revert : apply;
+        if (GhostOperations.AXIOM) AxiomOperations.pushEntityChange(undo, redo, center, description.getString());
+        else LocalHistory.push(description.getString(), undo, redo);
+    }
+
+    static int discardNearby(Vec3 center, int radius) {
+        return discard(nearby(center, radius), BlockPos.containing(center), "ghostwright.history.discard_entities");
+    }
+
+    static int discardAll(BlockPos origin) {
+        return discard(all(), origin, "ghostwright.history.discard_slot_entities");
+    }
+
+    private static int discard(List<Ghost> ghosts, BlockPos origin, String descriptionKey) {
+        if (ghosts.isEmpty()) return 0;
+        change(ghosts, false, origin, Component.translatable(descriptionKey, ghosts.size()));
+        return ghosts.size();
+    }
+
+    // --- Placing: mirrors the vanilla items' placement rules on the client level ---
+
+    /** Whether the held item is one of ours; true means the use was handled (placed or refused), never sent to the server. */
+    public static boolean place(LocalPlayer player, InteractionHand hand, BlockHitResult hit) {
+        ItemStack stack = player.getItemInHand(hand);
+        Item item = stack.getItem();
+        if (!(item instanceof HangingEntityItem || item instanceof CushionItem || item instanceof ArmorStandItem)) return false;
+        ClientLevel level = Minecraft.getInstance().level;
+        if (level == null) return false;
+        Entity entity = create(level, player, stack, new UseOnContext(player, hand, hit));
+        if (entity == null) return true;
+        change(List.of(Ghost.capture(entity, level)), true, BlockPos.containing(entity.position()),
+            Component.translatable("ghostwright.history.place_entity", entity.getType().getDescription()));
+        return true;
+    }
+
+    private static Entity create(ClientLevel level, LocalPlayer player, ItemStack stack, UseOnContext context) {
+        Item item = stack.getItem();
+        Direction face = context.getClickedFace();
+        Entity entity;
+        if (item instanceof HangingEntityItem) {
+            BlockPos pos = context.getClickedPos().relative(face);
+            if (face.getAxis().isVertical() || !player.mayUseItemAt(pos, face, stack)) return null;
+            entity = item == Items.PAINTING ? Painting.create(level, pos, face).orElse(null)
+                : item == Items.GLOW_ITEM_FRAME ? new GlowItemFrame(level, pos, face)
+                : new ItemFrame(level, pos, face);
+            if (entity == null) return null;
+            EntityType.createDefaultStackConfig(level, stack, player).apply(entity);
+            return ((HangingEntity) entity).survives() ? entity : null;
+        }
+        BlockPlaceContext placement = new BlockPlaceContext(context);
+        if (item instanceof CushionItem) {
+            // ponytail: skips vanilla's collision-shape re-aim for special blocks and the one-cushion-per-spot rule
+            Vec3 position = Vec3.atCenterOfWithY(placement.getClickedPos(), context.getClickLocation().y);
+            if (face != Direction.UP || !Cushion.canBePlacedAt(level, EntityTypes.CUSHION.getSpawnAABB(position))) return null;
+            Cushion cushion = EntityTypes.CUSHION.create(level, EntitySpawnReason.SPAWN_ITEM_USE);
+            if (cushion == null) return null;
+            EntityType.createDefaultStackConfig(level, stack, player).apply(cushion);
+            cushion.snapTo(position, Direction.fromYRot(placement.getRotation()).toYRot(), 0);
+            return cushion;
+        }
+        if (face == Direction.DOWN) return null;
+        Vec3 base = Vec3.atBottomCenterOf(placement.getClickedPos());
+        AABB box = EntityTypes.ARMOR_STAND.getDimensions().makeBoundingBox(base.x, base.y, base.z);
+        if (!level.noCollision(null, box) || !level.getEntities(null, box).isEmpty()) return null;
+        ArmorStand stand = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.SPAWN_ITEM_USE);
+        if (stand == null) return null;
+        float yaw = Mth.floor((Mth.wrapDegrees(placement.getRotation() - 180.0F) + 22.5F) / 45.0F) * 45.0F;
+        stand.snapTo(base.x, base.y, base.z, yaw, 0);
+        EntityType.createDefaultStackConfig(level, stack, player).apply(stand);
+        return stand;
+    }
+
+    // --- Removing: left-click on the nearest ghost entity, if it is in front of any block ---
+
+    /** Whether a ghost entity was under the crosshair and removed. */
+    public static boolean removeLooked() {
+        Minecraft minecraft = Minecraft.getInstance();
+        LocalPlayer player = minecraft.player;
+        ClientLevel level = minecraft.level;
+        if (player == null || level == null || byCell.isEmpty()) return false;
+        Vec3 eye = player.getEyePosition();
+        Vec3 end = eye.add(player.getViewVector(FULL_PARTIAL_TICK).scale(player.entityInteractionRange()));
+        double blockDistance = minecraft.hitResult instanceof BlockHitResult block && block.getType() == HitResult.Type.BLOCK
+            ? block.getLocation().distanceToSqr(eye) : Double.MAX_VALUE;
+        Ghost nearest = null;
+        double nearestDistance = blockDistance;
+        for (Ghost ghost : all()) {
+            Entity entity = ghost.entity(level);
+            if (entity == null || !LayerView.shows(ghost.cell)) continue;
+            AABB box = entity.getBoundingBox().inflate(entity.getPickRadius());
+            Vec3 hit = box.contains(eye) ? eye : box.clip(eye, end).orElse(null);
+            if (hit == null) continue;
+            double distance = hit.distanceToSqr(eye);
+            if (distance < nearestDistance) {
+                nearest = ghost;
+                nearestDistance = distance;
+            }
+        }
+        if (nearest == null) return false;
+        change(List.of(nearest), false, BlockPos.containing(nearest.position),
+            Component.translatable("ghostwright.history.break_entity", nearest.entity(level).getType().getDescription()));
+        return true;
+    }
+
+    // --- Drawing: the vanilla renderers, submitted translucent from the level's submit-collection stage ---
+
+    static void render(LevelRenderContext context) {
+        if (!(GhostMode.active() || Config.INSTANCE.showGhostBlocks)) return;
+        Minecraft minecraft = Minecraft.getInstance();
+        ClientLevel level = minecraft.level;
+        if (level == null || byCell.isEmpty() && (inactive.isEmpty() || !Config.INSTANCE.showAllSlots)) return;
+        CameraRenderState camera = context.levelState().cameraRenderState;
+        EntityRenderDispatcher dispatcher = minecraft.getEntityRenderDispatcher();
+        SubmitNodeCollector collector = TranslucentSubmits.wrap(context.submitNodeCollector(), Config.INSTANCE.ghostOpacity);
+        double maxDistance = Config.INSTANCE.outlineDistance + RENDER_DISTANCE_MARGIN;
+        for (List<Ghost> ghosts : List.of(all(), Config.INSTANCE.showAllSlots ? inactive : List.<Ghost>of())) {
+            for (Ghost ghost : ghosts) {
+                if (!LayerView.shows(ghost.cell) || ghost.position.distanceToSqr(camera.pos) > maxDistance * maxDistance) continue;
+                Entity entity = ghost.entity(level);
+                if (entity == null) continue;
+                EntityRenderState state = dispatcher.extractEntity(entity, FULL_PARTIAL_TICK);
+                dispatcher.submit(state, camera, state.x - camera.pos.x, state.y - camera.pos.y, state.z - camera.pos.z,
+                    context.poseStack(), collector);
+            }
+        }
+    }
+}

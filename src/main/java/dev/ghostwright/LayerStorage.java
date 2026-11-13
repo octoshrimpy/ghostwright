@@ -14,9 +14,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.List;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -32,6 +37,11 @@ final class LayerStorage {
 
     static Path slotFile(String key, int slotNumber) {
         return DIR.resolve(slotNumber == 1 ? key + ".ghost" : key + ".s" + slotNumber + ".ghost");
+    }
+
+    /** Ghost entities of a slot, saved beside its blocks as compressed NBT. */
+    static Path entityFile(String key, int slotNumber) {
+        return DIR.resolve(slotNumber == 1 ? key + ".entities" : key + ".s" + slotNumber + ".entities");
     }
 
     /** Legacy format: a bare list of deleted positions. */
@@ -129,5 +139,27 @@ final class LayerStorage {
                 }
             }
         }
+    }
+
+    private static final String ENTITIES_TAG = "entities";
+
+    static List<CompoundTag> readEntities(Path file) throws IOException {
+        if (!Files.exists(file)) return List.of();
+        return NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap()).getListOrEmpty(ENTITIES_TAG).compoundStream().toList();
+    }
+
+    /** An empty list deletes the file. */
+    static void writeEntities(Path file, List<CompoundTag> entities) throws IOException {
+        if (entities.isEmpty()) {
+            Files.deleteIfExists(file);
+            return;
+        }
+        ListTag list = new ListTag();
+        list.addAll(entities);
+        CompoundTag root = new CompoundTag();
+        root.put(ENTITIES_TAG, list);
+        Path temporary = file.resolveSibling(file.getFileName() + ".tmp");
+        NbtIo.writeCompressed(root, temporary);
+        Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 }

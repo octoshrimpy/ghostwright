@@ -86,6 +86,7 @@ final class LayerView {
         for (Long2ObjectOpenHashMap<BlockState> cells : GhostLayer.bySection.values()) addLevels(distinct, cells);
         if (Config.INSTANCE.showAllSlots)
             for (Long2ObjectOpenHashMap<BlockState> cells : GhostLayer.inactiveSlotCells.values()) addLevels(distinct, cells);
+        GhostEntities.addLevels(distinct);
         levels = new IntArrayList(distinct);
         int found = levels.indexOf(keepY);
         index = found >= 0 ? found : 0;

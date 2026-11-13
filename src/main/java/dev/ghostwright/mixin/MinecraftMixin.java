@@ -1,6 +1,7 @@
 package dev.ghostwright.mixin;
 
 import dev.ghostwright.EasyPlace;
+import dev.ghostwright.GhostEntities;
 import dev.ghostwright.GhostMode;
 import dev.ghostwright.GhostWand;
 import dev.ghostwright.Ghostwright;
@@ -22,6 +23,11 @@ abstract class MinecraftMixin {
     @Inject(method = "startAttack", at = @At("HEAD"), cancellable = true)
     private void ghostwright$wandFirstCorner(CallbackInfoReturnable<Boolean> cir) {
         if (GhostMode.active() && GhostWand.click(Ghostwright.BUTTON_ATTACK)) cir.setReturnValue(false);
+    }
+
+    @Inject(method = "startAttack", at = @At("HEAD"), cancellable = true)
+    private void ghostwright$removeGhostEntity(CallbackInfoReturnable<Boolean> cir) {
+        if (GhostMode.active() && GhostEntities.removeLooked()) cir.setReturnValue(false);
     }
 
     @Inject(method = "startUseItem", at = @At("HEAD"), cancellable = true)

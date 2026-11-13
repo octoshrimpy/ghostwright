@@ -32,6 +32,9 @@ public final class AxiomOperations {
     /** A ghost discard, carried through Axiom's undo stack but never through its world-write path. */
     public record Change(Long2ObjectOpenHashMap<BlockState> snapshot, boolean discard) implements BlockOrBiomeBuffer {}
 
+    /** A ghost entity edit, carried through Axiom's undo stack but never through its world-write path. */
+    public record EntityChange(Runnable action) implements BlockOrBiomeBuffer {}
+
     /**
      * Called from the Dispatcher mixin instead of letting Axiom touch the world. The edit is already cancelled, so
      * if BlockBuffer's API changed (LinkageError) the edit is dropped with a warning; nothing reaches the world.
@@ -82,6 +85,12 @@ public final class AxiomOperations {
             center, description, snapshot.size() * ESTIMATED_BYTES_PER_SNAPSHOT_CELL, HistoryEntry.MODIFIER_CAN_BE_UNDONE_INGAME, null));
     }
 
+    /** The history push runs {@code redo}; undo and redo then replay the actions through the Dispatcher mixin. */
+    static void pushEntityChange(Runnable undo, Runnable redo, BlockPos center, String description) {
+        Dispatcher.push(new HistoryEntry<BlockOrBiomeBuffer>(new EntityChange(redo), new EntityChange(undo),
+            center, description, UNKNOWN_BYTES, HistoryEntry.MODIFIER_CAN_BE_UNDONE_INGAME, null));
+    }
+
     /** Whether Axiom's editor has a text field focused. */
     static boolean typing() {
         return EditorUI.isEnabled() && EditorUI.getIO().getWantTextInput();
@@ -115,7 +124,7 @@ public final class AxiomOperations {
     private static boolean isGhost(Dispatcher.HistoryData data) {
         if (data == null || data.isActiveSelection()) return false;
         Object forwards = data.entry().forwards();
-        return forwards instanceof BlockBuffer || forwards instanceof Change;
+        return forwards instanceof BlockBuffer || forwards instanceof Change || forwards instanceof EntityChange;
     }
 
     public static int position() {

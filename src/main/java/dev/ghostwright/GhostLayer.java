@@ -127,7 +127,7 @@ public final class GhostLayer {
 
     public static int nearbyCount(Vec3 center, int radius) {
         requireValidRadius(radius);
-        return scanNearby(center, radius, null);
+        return scanNearby(center, radius, null) + GhostEntities.nearby(center, radius).size();
     }
 
     private static int scanNearby(Vec3 center, int radius,
@@ -175,7 +175,8 @@ public final class GhostLayer {
         Minecraft mc = Minecraft.getInstance();
         if (!GhostMode.active() || expectedLevel == null || mc.level != expectedLevel) return 0;
         ensureLoaded(mc);
-        return discard(nearbyChanges(center, radius), BlockPos.containing(center), "ghostwright.history.discard");
+        return discard(nearbyChanges(center, radius), BlockPos.containing(center), "ghostwright.history.discard")
+            + GhostEntities.discardNearby(center, radius);
     }
 
     /** Undoably discard every ghost change in the active slot. */
@@ -183,7 +184,7 @@ public final class GhostLayer {
         Minecraft mc = Minecraft.getInstance();
         if (!GhostMode.active() || expectedLevel == null || mc.level != expectedLevel) return 0;
         ensureLoaded(mc);
-        return discard(bySection.flatten(), origin, "ghostwright.history.discard_slot");
+        return discard(bySection.flatten(), origin, "ghostwright.history.discard_slot") + GhostEntities.discardAll(origin);
     }
 
     private static int discard(Long2ObjectOpenHashMap<BlockState> snapshot, BlockPos origin, String descriptionKey) {
@@ -290,6 +291,11 @@ public final class GhostLayer {
         }
     }
 
+    /** Entity edits are saved with the slot like cell edits. */
+    static void entitiesChanged() {
+        unsaved = true;
+    }
+
     private static void changed(long section) {
         unsaved = true;
         DeletionRenderer.markDirty(section);
@@ -387,6 +393,7 @@ public final class GhostLayer {
             }
             affected.addAll(inactiveSlotCells.keySet());
         }
+        GhostEntities.loadInactive(inactiveSlotCellsLoaded ? loadedKey : null, slot);
         for (long section : affected) DeletionRenderer.markDirty(section);
     }
 
@@ -408,6 +415,7 @@ public final class GhostLayer {
                 LayerStorage.readLegacy(legacy, bySection);
                 unsaved = !bySection.isEmpty(); // rewritten as .ghost on the next save
             }
+            GhostEntities.load(LayerStorage.entityFile(key, slot));
         } catch (IOException exception) {
             Ghostwright.LOG.warn("Could not read {}", file, exception);
         }
@@ -428,6 +436,7 @@ public final class GhostLayer {
         dropStash();
         save();
         bySection.clear();
+        GhostEntities.clear();
         inactiveSlotCells.clear();
         inactiveSlotCellsLoaded = false;
         stamps.clear();
@@ -449,6 +458,7 @@ public final class GhostLayer {
         try {
             Files.createDirectories(DIR);
             LayerStorage.write(file, bySection);
+            GhostEntities.save(LayerStorage.entityFile(loadedKey, slot));
             if (slot == 1) Files.deleteIfExists(LayerStorage.legacyFile(loadedKey));
         } catch (IOException exception) {
             Ghostwright.LOG.warn("Could not write {}", file, exception);
@@ -462,11 +472,13 @@ public final class GhostLayer {
     static void adoptPeer(Minecraft mc, String peer) {
         if (mc.level == null) return;
         ensureLoaded(mc);
-        if (bySection.isEmpty()) return;
+        if (bySection.isEmpty() && GhostEntities.isEmpty()) return;
         save();
         Path file = LayerStorage.slotFile(loadedKey, slot);
+        Path entityFile = LayerStorage.entityFile(loadedKey, slot);
         try {
-            Files.copy(file, DIR.resolve(file.getFileName() + ".before-link"), StandardCopyOption.REPLACE_EXISTING);
+            if (Files.exists(file)) Files.copy(file, DIR.resolve(file.getFileName() + ".before-link"), StandardCopyOption.REPLACE_EXISTING);
+            if (Files.exists(entityFile)) Files.copy(entityFile, DIR.resolve(entityFile.getFileName() + ".before-link"), StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException exception) {
             Ghostwright.LOG.warn("Could not back up {}; keeping it and merging instead", file, exception);
             return;
@@ -484,6 +496,7 @@ public final class GhostLayer {
         ensureLoaded(mc);
         LocalOverlay.restoreAll(level);
         bySection.clear();
+        GhostEntities.clear();
         unsaved = true;
         save();
         DeletionRenderer.clear();
@@ -541,9 +554,9 @@ public final class GhostLayer {
 
     /** Move cells out of the active layer into another slot's file (their real blocks come back here). Returns the count. */
     // ponytail: not undoable (history is cleared) and Buildprint keeps the moved cells; move them back to undo
-    static int moveToSlot(Minecraft mc, int target, Long2ObjectOpenHashMap<BlockState> cells) {
+    static int moveToSlot(Minecraft mc, int target, Long2ObjectOpenHashMap<BlockState> cells, List<GhostEntities.Ghost> entities) {
         ensureLoaded(mc);
-        if (target == slot || !isValidSlot(target) || cells.isEmpty() || !Session.ALL.isEmpty()) return 0;
+        if (target == slot || !isValidSlot(target) || cells.isEmpty() && entities.isEmpty() || !Session.ALL.isEmpty()) return 0;
         Path file = LayerStorage.slotFile(loadedKey, target);
         SectionedCells other = new SectionedCells();
         try {
@@ -551,6 +564,7 @@ public final class GhostLayer {
             other.mergeCells(cells);
             Files.createDirectories(DIR);
             LayerStorage.write(file, other);
+            GhostEntities.appendToFile(LayerStorage.entityFile(loadedKey, target), entities);
         } catch (IOException exception) {
             Ghostwright.LOG.warn("Could not move into {}", file, exception);
             return 0;
@@ -562,7 +576,8 @@ public final class GhostLayer {
             if (bySection.removeCell(packed)) changed(SectionPos.blockToSection(packed));
             LocalOverlay.unapply(mc.level, packed);
         }
-        return cells.size();
+        GhostEntities.removeAll(entities);
+        return cells.size() + entities.size();
     }
 
     /** Make {@code target} the active slot: save this one, put the real blocks back, load and apply the other. */

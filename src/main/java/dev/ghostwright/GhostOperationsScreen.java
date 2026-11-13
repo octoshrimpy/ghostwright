@@ -238,7 +238,7 @@ public final class GhostOperationsScreen extends Screen {
         discard.active = nearby > 0;
         if (nearby == 0) discard.setTooltip(Tooltip.create(tr("none.range")));
         Button moveRange = button(tr("move"), left + halfWidth + GAP, buttonsY, halfWidth, () -> chooseSlot(to -> {
-            int moved = GhostLayer.moveToSlot(minecraft, to, GhostLayer.nearbyChanges(center, radius));
+            int moved = GhostLayer.moveToSlot(minecraft, to, GhostLayer.nearbyChanges(center, radius), GhostEntities.nearby(center, radius));
             minecraft.player.sendOverlayMessage(tr("move.done", moved, to));
         }));
         moveRange.active = nearby > 0 && !linked;
@@ -252,9 +252,9 @@ public final class GhostOperationsScreen extends Screen {
             lastMinutes = (lastMinutes + 1) % MINUTES.length;
             rebuildWidgets();
         });
-        boolean any = !GhostLayer.changedSince(since).isEmpty();
+        boolean any = !GhostLayer.changedSince(since).isEmpty() || !GhostEntities.since(since).isEmpty();
         Button moveRecent = button(tr("move"), left + halfWidth + GAP, rowY, halfWidth, () -> chooseSlot(to -> {
-            int moved = GhostLayer.moveToSlot(minecraft, to, GhostLayer.changedSince(since));
+            int moved = GhostLayer.moveToSlot(minecraft, to, GhostLayer.changedSince(since), GhostEntities.since(since));
             GhostLayer.switchSlot(minecraft, to); // "...and going forward": new edits land in the target slot too
             minecraft.player.sendOverlayMessage(tr("move.done", moved, to));
         }));
