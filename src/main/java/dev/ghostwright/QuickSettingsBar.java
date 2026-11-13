@@ -72,10 +72,19 @@ public final class QuickSettingsBar {
         return tr(enabled ? "on" : "off");
     }
 
-    /** The bar is wanted while ghost blocks are visible and the quick-settings key is down. */
+    /** Axiom keeps its builder-tool menu on the first hotbar slot; with that slot selected the key is Axiom's. */
+    private static final int AXIOM_TOOL_SLOT = 0;
+
+    /** The bar is wanted while ghost blocks are visible and the quick-settings key is down, unless Axiom's slot is selected. */
     public static boolean wanted() {
         boolean ghostBlocksVisible = GhostMode.active() || Config.INSTANCE.showGhostBlocks;
-        return ghostBlocksVisible && InputConstants.isKeyDown(KeyMappingHelper.getBoundKeyOf(Ghostwright.quickSettings).getValue());
+        if (!ghostBlocksVisible || onAxiomToolSlot()) return false;
+        return InputConstants.isKeyDown(KeyMappingHelper.getBoundKeyOf(Ghostwright.quickSettings).getValue());
+    }
+
+    private static boolean onAxiomToolSlot() {
+        var player = Minecraft.getInstance().player;
+        return GhostOperations.AXIOM && player != null && player.getInventory().getSelectedSlot() == AXIOM_TOOL_SLOT;
     }
 
     /** Frees the cursor on the press edge and grabs it on the release edge; never per tick, which would make the screen blink. */
