@@ -1,7 +1,9 @@
 package dev.ghostwright;
 
-import java.util.Iterator;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
@@ -37,15 +39,29 @@ import net.minecraft.world.phys.Vec3;
 public final class EasyPlace {
     private EasyPlace() {}
 
+    /** A property that only changes by right-clicking the placed block, so it is corrected after placing. */
+    private record FixupRule(Class<? extends Block> blockType, Property<?> property) {}
+
+    private static final List<FixupRule> FIXUP_RULES = List.of(
+        new FixupRule(RepeaterBlock.class, RepeaterBlock.DELAY),
+        new FixupRule(ComparatorBlock.class, ComparatorBlock.MODE),
+        new FixupRule(NoteBlock.class, NoteBlock.NOTE),
+        new FixupRule(DaylightDetectorBlock.class, DaylightDetectorBlock.INVERTED));
+
     /** Properties derived from neighbors or fixed by later clicks, so they say nothing about how the block was placed. */
-    private static final Set<String> NOT_PLACEMENT_DRIVEN = Set.of(
+    private static final Set<String> NOT_PLACEMENT_DRIVEN = new HashSet<>(Set.of(
         "waterlogged", "powered", "north", "east", "south", "west", "up", "down", "shape",
-        "distance", "persistent", "delay", "mode", "note", "open", "inverted");
+        "distance", "persistent", "open"));
+
+    static {
+        for (FixupRule rule : FIXUP_RULES) NOT_PLACEMENT_DRIVEN.add(rule.property.getName());
+    }
 
     private static final float[] PITCHES = {0f, -90f, 90f};
     private static final float[] YAWS = {0f, 90f, 180f, 270f};
     private static final double[] SIDE_FACE_HEIGHT_OFFSETS = {0.0, 0.25, -0.25};
-    private static final double[] END_FACE_OFFSETS = {0.0};
+    /** Distance from a block's center to the middle of any of its faces. */
+    private static final double FACE_CENTER_OFFSET = 0.5;
     private static final int MAX_FIXUP_CLICKS = 25; // a note block can need 24
     private static final int FIXUP_WAIT_FOR_ECHO_TICKS = 10;
     private static final int FIXUP_WAIT_FOR_BLOCK_TICKS = 20;
@@ -70,8 +86,7 @@ public final class EasyPlace {
     /** True when this right-click was handled here and vanilla's use must not also run. */
     public static boolean tryPlace(Minecraft mc) {
         LocalPlayer player = mc.player;
-        if (!Config.INSTANCE.easyPlace || player == null || mc.level == null || mc.gameMode == null
-            || !EasyBreak.viewingGhost() || mc.gameMode.isDestroying() || player.isHandsBusy()) return false;
+        if (!canTryPlace(mc, player)) return false;
         for (InteractionHand hand : InteractionHand.values()) {
             ItemStack stack = player.getItemInHand(hand);
             if (!(stack.getItem() instanceof BlockItem blockItem)) continue;
@@ -83,11 +98,16 @@ public final class EasyPlace {
             InteractionResult result = useWithRotation(mc, player, hand, placement);
             if (result.consumesAction()) {
                 swing(player, hand, stack, result);
-                if (needsFixup(ghost)) fixups.put(target, new Fixup(ghost));
+                if (fixupRuleFor(ghost) != null) fixups.put(target, new Fixup(ghost));
             }
             return true;
         }
         return false;
+    }
+
+    private static boolean canTryPlace(Minecraft mc, LocalPlayer player) {
+        return Config.INSTANCE.easyPlace && player != null && mc.level != null && mc.gameMode != null
+            && EasyBreak.viewingGhost() && !mc.gameMode.isDestroying() && !player.isHandsBusy();
     }
 
     /** Walks the look ray voxel by voxel up to reach, stopping at the block vanilla would have hit. */
@@ -146,22 +166,18 @@ public final class EasyPlace {
     private static Placement solve(LocalPlayer player, InteractionHand hand, ItemStack stack, BlockPos target, BlockState ghost) {
         float originalYaw = player.getYRot(), originalPitch = player.getXRot();
         int comparedProperties = (int)ghost.getProperties().stream().filter(property -> !NOT_PLACEMENT_DRIVEN.contains(property.getName())).count();
+        List<BlockHitResult> hits = candidateHits(target);
         Placement best = null;
         try {
             for (float pitch : PITCHES) for (float yaw : YAWS) {
                 player.setYRot(yaw);
                 player.setXRot(pitch);
-                for (Direction face : Direction.values()) {
-                    double[] offsets = face.getAxis().isVertical() ? END_FACE_OFFSETS : SIDE_FACE_HEIGHT_OFFSETS;
-                    for (double heightOffset : offsets) {
-                        Vec3 hitVec = Vec3.atCenterOf(target).add(face.getUnitVec3().scale(0.5)).add(0, heightOffset, 0);
-                        BlockHitResult hit = new BlockHitResult(hitVec, face, target, false);
-                        BlockState placed = ghost.getBlock().getStateForPlacement(new BlockPlaceContext(player, hand, stack, hit));
-                        if (placed == null) continue;
-                        int matched = matchingPlacementProperties(placed, ghost);
-                        if (best == null || matched > best.matched) best = new Placement(hit, yaw, pitch, matched);
-                        if (matched == comparedProperties) return best;
-                    }
+                for (BlockHitResult hit : hits) {
+                    BlockState placed = ghost.getBlock().getStateForPlacement(new BlockPlaceContext(player, hand, stack, hit));
+                    if (placed == null) continue;
+                    int matched = matchingPlacementProperties(placed, ghost);
+                    if (best == null || matched > best.matched) best = new Placement(hit, yaw, pitch, matched);
+                    if (matched == comparedProperties) return best;
                 }
             }
         } finally {
@@ -169,6 +185,19 @@ public final class EasyPlace {
             player.setXRot(originalPitch);
         }
         return best;
+    }
+
+    /** Clicks on each face of {@code target}; side faces are also tried a little above and below center, which picks slab/stair halves. */
+    private static List<BlockHitResult> candidateHits(BlockPos target) {
+        List<BlockHitResult> hits = new ArrayList<>();
+        for (Direction face : Direction.values()) {
+            double[] heightOffsets = face.getAxis().isVertical() ? new double[] {0.0} : SIDE_FACE_HEIGHT_OFFSETS;
+            for (double heightOffset : heightOffsets) {
+                Vec3 hitVec = Vec3.atCenterOf(target).add(face.getUnitVec3().scale(FACE_CENTER_OFFSET)).add(0, heightOffset, 0);
+                hits.add(new BlockHitResult(hitVec, face, target, false));
+            }
+        }
+        return hits;
     }
 
     private static int matchingPlacementProperties(BlockState placed, BlockState ghost) {
@@ -204,19 +233,14 @@ public final class EasyPlace {
             player.swing(hand, stack.getInteractAnimation(), false);
     }
 
-    private static boolean needsFixup(BlockState ghost) {
-        Block block = ghost.getBlock();
-        return block instanceof RepeaterBlock || block instanceof ComparatorBlock
-            || block instanceof NoteBlock || block instanceof DaylightDetectorBlock;
+    private static FixupRule fixupRuleFor(BlockState ghost) {
+        for (FixupRule rule : FIXUP_RULES) if (rule.blockType.isInstance(ghost.getBlock())) return rule;
+        return null;
     }
 
     private static boolean fixupDiffers(BlockState real, BlockState ghost) {
-        Block block = ghost.getBlock();
-        if (block instanceof RepeaterBlock) return real.getValue(RepeaterBlock.DELAY) != ghost.getValue(RepeaterBlock.DELAY);
-        if (block instanceof ComparatorBlock) return real.getValue(ComparatorBlock.MODE) != ghost.getValue(ComparatorBlock.MODE);
-        if (block instanceof NoteBlock) return !real.getValue(NoteBlock.NOTE).equals(ghost.getValue(NoteBlock.NOTE));
-        if (block instanceof DaylightDetectorBlock) return real.getValue(DaylightDetectorBlock.INVERTED) != ghost.getValue(DaylightDetectorBlock.INVERTED);
-        return false;
+        FixupRule rule = fixupRuleFor(ghost);
+        return rule != null && !real.getValue(rule.property).equals(ghost.getValue(rule.property));
     }
 
     /** Right-clicks each placed block whose cyclable setting is wrong; vanilla cycles it even with a block in hand unless sneaking. */
@@ -226,28 +250,23 @@ public final class EasyPlace {
             fixups.clear();
             return;
         }
-        for (Iterator<Map.Entry<BlockPos, Fixup>> iterator = fixups.entrySet().iterator(); iterator.hasNext(); ) {
-            Map.Entry<BlockPos, Fixup> entry = iterator.next();
-            BlockPos pos = entry.getKey();
-            Fixup fixup = entry.getValue();
-            BlockState real = mc.level.getBlockState(pos);
-            if (real.getBlock() != fixup.ghost.getBlock()) {
-                if (++fixup.ticksWaiting > FIXUP_WAIT_FOR_BLOCK_TICKS) iterator.remove();
-                continue;
-            }
-            if (!fixupDiffers(real, fixup.ghost) || fixup.clicks >= MAX_FIXUP_CLICKS
-                || player.getEyePosition().distanceTo(Vec3.atCenterOf(pos)) > player.blockInteractionRange()) {
-                iterator.remove();
-                continue;
-            }
-            boolean awaitingEcho = real == fixup.stateAtLastClick && ++fixup.ticksSinceClick < FIXUP_WAIT_FOR_ECHO_TICKS;
-            if (awaitingEcho || player.isSecondaryUseActive()) continue;
-            BlockHitResult topFace = new BlockHitResult(Vec3.atCenterOf(pos).add(0, 0.5, 0), Direction.UP, pos, false);
-            InteractionResult result = mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, topFace);
-            swing(player, InteractionHand.MAIN_HAND, player.getItemInHand(InteractionHand.MAIN_HAND), result);
-            fixup.clicks++;
-            fixup.ticksSinceClick = 0;
-            fixup.stateAtLastClick = real;
-        }
+        fixups.entrySet().removeIf(entry -> tickFixup(mc, player, entry.getKey(), entry.getValue()));
+    }
+
+    /** Advances one pending fixup by a tick; true once it is done or given up on. */
+    private static boolean tickFixup(Minecraft mc, LocalPlayer player, BlockPos pos, Fixup fixup) {
+        BlockState real = mc.level.getBlockState(pos);
+        if (real.getBlock() != fixup.ghost.getBlock()) return ++fixup.ticksWaiting > FIXUP_WAIT_FOR_BLOCK_TICKS;
+        if (!fixupDiffers(real, fixup.ghost) || fixup.clicks >= MAX_FIXUP_CLICKS
+            || player.getEyePosition().distanceTo(Vec3.atCenterOf(pos)) > player.blockInteractionRange()) return true;
+        boolean awaitingEcho = real == fixup.stateAtLastClick && ++fixup.ticksSinceClick < FIXUP_WAIT_FOR_ECHO_TICKS;
+        if (awaitingEcho || player.isSecondaryUseActive()) return false;
+        BlockHitResult topFace = new BlockHitResult(Vec3.atCenterOf(pos).add(0, FACE_CENTER_OFFSET, 0), Direction.UP, pos, false);
+        InteractionResult result = mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, topFace);
+        swing(player, InteractionHand.MAIN_HAND, player.getItemInHand(InteractionHand.MAIN_HAND), result);
+        fixup.clicks++;
+        fixup.ticksSinceClick = 0;
+        fixup.stateAtLastClick = real;
+        return false;
     }
 }
