@@ -1,5 +1,6 @@
 package dev.ghostwright.mixin;
 
+import dev.ghostwright.EasyBreak;
 import dev.ghostwright.GhostMode;
 import dev.ghostwright.GhostWand;
 import net.minecraft.client.Minecraft;
@@ -53,6 +54,12 @@ abstract class MultiPlayerGameModeMixin {
     @Inject(method = {"startDestroyBlock", "continueDestroyBlock"}, at = @At("HEAD"), cancellable = true)
     private void ghostwright$wandNoBreak(BlockPos pos, Direction dir, CallbackInfoReturnable<Boolean> cir) {
         if (GhostWand.held()) cir.setReturnValue(false);
+    }
+
+    // Creative held-attack calls continueDestroyBlock without startDestroyBlock, so both are guarded.
+    @Inject(method = {"startDestroyBlock", "continueDestroyBlock"}, at = @At("HEAD"), cancellable = true)
+    private void ghostwright$easyBreak(BlockPos pos, Direction dir, CallbackInfoReturnable<Boolean> cir) {
+        if (!EasyBreak.allows(minecraft.level, pos)) cir.setReturnValue(false);
     }
 
     @Inject(method = "destroyBlock", at = @At("HEAD"), cancellable = true)

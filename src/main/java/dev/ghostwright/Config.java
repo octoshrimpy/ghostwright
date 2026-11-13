@@ -49,6 +49,11 @@ public final class Config {
     public String blueprintName = "Ghostwright";
     // Ghost blocks in the real world
     public boolean showGhostBlocks = false;
+    // Also draw the other slots' cells outside ghost mode; the active slot wins where they overlap
+    public boolean showAllSlots = false;
+    // Only while ghost view is showing and the active slot has cells
+    public boolean easyPlace = false;
+    public boolean easyBreak = false;
     // Deletion outlines
     public boolean showDeletionOutlines = true;
     public int outlineColor = 0xFFFF2020; // ARGB
@@ -89,6 +94,7 @@ public final class Config {
     static void save() {
         INSTANCE.clamp();
         DeletionRenderer.configChanged();
+        GhostLayer.viewSettingChanged();
         try {
             Files.writeString(FILE, GSON.toJson(INSTANCE));
         } catch (Exception exception) {
@@ -160,6 +166,9 @@ public final class Config {
                 .build())
             .category(ConfigCategory.createBuilder().name(tr("view")).tooltip(tr("view.desc"))
                 .option(tick("show_blocks", defaults.showGhostBlocks, () -> current.showGhostBlocks, value -> current.showGhostBlocks = value))
+                .option(tick("show_all_slots", defaults.showAllSlots, () -> current.showAllSlots, value -> current.showAllSlots = value))
+                .option(tick("easy_place", defaults.easyPlace, () -> current.easyPlace, value -> current.easyPlace = value))
+                .option(tick("easy_break", defaults.easyBreak, () -> current.easyBreak, value -> current.easyBreak = value))
                 .build())
             .category(ConfigCategory.createBuilder().name(tr("outlines")).tooltip(tr("outlines.desc"))
                 .option(tick("outlines_show", defaults.showDeletionOutlines, () -> current.showDeletionOutlines, value -> current.showDeletionOutlines = value))

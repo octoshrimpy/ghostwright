@@ -5,6 +5,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.io.*;
@@ -43,6 +44,9 @@ public final class GhostLayer {
 
     /** section key -> (packed block position -> ghost state there). Main thread only. */
     static final Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> bySection = new Long2ObjectOpenHashMap<>();
+    /** Merged cells of every inactive slot; filled only while "view all slots" is on. Display only, never edited. */
+    private static final Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> inactiveSlotCells = new Long2ObjectOpenHashMap<>();
+    private static boolean inactiveSlotCellsLoaded;
     private static String loadedKey;
     /** Active slot of the loaded world. Slot 1 is the original `<key>.ghost`; others are `<key>.s<N>.ghost`. */
     // ponytail: 9 slots, one active; the others stay unloaded files on disk. Raise MAX_SLOT / add a name list to grow.
@@ -318,6 +322,53 @@ public final class GhostLayer {
         stashLevel = level;
     }
 
+    /** The planned state at a position in the active slot, or null when the slot has no cell there. */
+    static BlockState ghostAt(long packed) {
+        Long2ObjectOpenHashMap<BlockState> cells = bySection.get(SectionPos.blockToSection(packed));
+        return cells == null ? null : cells.get(packed);
+    }
+
+    /** Cells to draw in a section: the active slot's, plus the other slots' when "view all slots" is on. The active slot wins where they overlap. */
+    static Long2ObjectOpenHashMap<BlockState> viewCells(long section) {
+        Long2ObjectOpenHashMap<BlockState> active = bySection.get(section);
+        Long2ObjectOpenHashMap<BlockState> inactive = inactiveSlotCells.get(section);
+        if (inactive == null) return active;
+        if (active == null) return inactive;
+        Long2ObjectOpenHashMap<BlockState> merged = new Long2ObjectOpenHashMap<>(inactive);
+        merged.putAll(active);
+        return merged;
+    }
+
+    /** Config toggle hook: reload the inactive slots only when the setting actually flipped. */
+    static void viewSettingChanged() {
+        if (Config.INSTANCE.showAllSlots != inactiveSlotCellsLoaded) refreshInactiveSlotCells();
+    }
+
+    /** Re-read the other slots' files (or drop them when the view is off) and redraw every section either side touches. */
+    static void refreshInactiveSlotCells() {
+        LongOpenHashSet affected = new LongOpenHashSet(inactiveSlotCells.keySet());
+        inactiveSlotCells.clear();
+        inactiveSlotCellsLoaded = Config.INSTANCE.showAllSlots && loadedKey != null;
+        if (inactiveSlotCellsLoaded) {
+            for (int slotNumber = 1; slotNumber <= MAX_SLOT; slotNumber++) {
+                Path file = slotFile(loadedKey, slotNumber);
+                if (slotNumber == slot || !Files.exists(file)) continue;
+                Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> cells = new Long2ObjectOpenHashMap<>();
+                try {
+                    read(file, cells);
+                } catch (IOException exception) {
+                    Ghostwright.LOG.warn("Could not read {}", file, exception);
+                    continue;
+                }
+                for (var section : cells.long2ObjectEntrySet()) {
+                    for (var entry : section.getValue().long2ObjectEntrySet()) put(inactiveSlotCells, entry.getLongKey(), entry.getValue());
+                }
+            }
+            affected.addAll(inactiveSlotCells.keySet());
+        }
+        for (long section : affected) DeletionRenderer.markDirty(section);
+    }
+
     /** The server's state at pos, looking through our local blocks. */
     static BlockState realState(ClientLevel level, BlockPos pos, long packed) {
         bind(level);
@@ -448,6 +499,7 @@ public final class GhostLayer {
             Ghostwright.LOG.warn("Could not read {}", file, exception);
         }
         for (long section : bySection.keySet()) DeletionRenderer.markDirty(section);
+        refreshInactiveSlotCells();
         sync(mc.level, GhostMode.active());
     }
 
@@ -526,6 +578,8 @@ public final class GhostLayer {
         dropStash();
         save();
         bySection.clear();
+        inactiveSlotCells.clear();
+        inactiveSlotCellsLoaded = false;
         stamps.clear();
         loadedKey = null;
         DeletionRenderer.clear();
@@ -634,6 +688,7 @@ public final class GhostLayer {
                 for (var cells : incoming.values()) merge(other, cells);
                 Files.createDirectories(DIR);
                 write(slotFile(loadedKey, slotNumber), other);
+                refreshInactiveSlotCells();
                 return true;
             }
         } catch (IOException exception) {
@@ -683,6 +738,7 @@ public final class GhostLayer {
             Ghostwright.LOG.warn("Could not move into {}", file, exception);
             return 0;
         }
+        refreshInactiveSlotCells();
         AxiomBridge.clearGhostHistory();
         LocalHistory.clear();
         for (long packed : cells.keySet().toLongArray()) {

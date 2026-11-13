@@ -289,7 +289,7 @@ public final class DeletionRenderer {
     /** @return false when the section has no ghost edits left and the mesh should be dropped. */
     private static boolean bake(ClientLevel level, Mesh mesh) {
         mesh.free();
-        Long2ObjectOpenHashMap<BlockState> cells = (GhostBook.preview != null ? GhostBook.preview : GhostLayer.bySection).get(mesh.section);
+        Long2ObjectOpenHashMap<BlockState> cells = GhostBook.preview != null ? GhostBook.preview.get(mesh.section) : GhostLayer.viewCells(mesh.section);
         if (cells == null) return false;
         // Unloaded chunk: draw nothing for now; the chunk-load hook marks it dirty again.
         if (!level.hasChunk(SectionPos.x(mesh.section), SectionPos.z(mesh.section))) return true;

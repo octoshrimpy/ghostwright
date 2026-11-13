@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory;
 public final class Ghostwright implements ClientModInitializer {
     public static final Logger LOG = LoggerFactory.getLogger("ghostwright");
     private static KeyMapping operations;
+    static KeyMapping quickSettings;
 
     /** Runs before Axiom sees the shared default N key. Text fields keep their normal keyboard input. */
     public static boolean openOperations(KeyEvent event) {
@@ -47,6 +48,7 @@ public final class Ghostwright implements ClientModInitializer {
             new KeyMapping("key.ghostwright.show_blocks", InputConstants.UNKNOWN.getValue(), category));
         operations = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ghostwright.operations", InputConstants.KEY_N, category));
 
+        quickSettings = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ghostwright.quick_settings", InputConstants.KEY_LALT, category));
         Materials.init(KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ghostwright.materials", InputConstants.KEY_M, category)));
 
         // before handleKeybinds, so the wand's middle-click wins over pick-block (and Axiom's infinite-reach pick)
@@ -67,9 +69,11 @@ public final class Ghostwright implements ClientModInitializer {
                     Config.INSTANCE.showGhostBlocks ? "ghostwright.show_blocks.on" : "ghostwright.show_blocks.off", GhostLayer.slot()));
             }
             while (operations.consumeClick()) openOperations();
+            if (quickSettings.isDown() && mc.player != null && mc.level != null && mc.gui.screen() == null) mc.setScreenAndShow(new QuickSettingsScreen());
             GhostMode.tick(mc);
             GhostLayer.tick(mc);
             Materials.tick(mc);
+            EasyPlace.tick(mc);
             Session.sendState(mc);
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> {
