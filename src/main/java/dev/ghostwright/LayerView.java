@@ -14,6 +14,8 @@ final class LayerView {
     private static boolean enabled;
     private static IntArrayList levels = new IntArrayList();
     private static int index;
+    /** The Y shown when the view was last turned off, so turning it back on returns to that layer. */
+    private static int lastShownY = Integer.MIN_VALUE;
 
     static boolean enabled() {
         return enabled;
@@ -39,12 +41,12 @@ final class LayerView {
 
     static void toggle() {
         if (enabled) {
+            lastShownY = currentY();
             enabled = false;
         } else {
-            collectLevels();
+            collectLevels(lastShownY);
             if (levels.isEmpty()) return;
             enabled = true;
-            index = 0;
         }
         DeletionRenderer.configChanged();
     }
@@ -52,7 +54,7 @@ final class LayerView {
     /** Moves to the next level that holds cells, clamping at the ends. */
     static void step(int direction) {
         if (!enabled) return;
-        collectLevels();
+        collectLevels(currentY());
         if (levels.isEmpty()) {
             reset();
             return;
@@ -72,19 +74,20 @@ final class LayerView {
 
     /** Back to the all-layers view without touching the renderer; callers that change slots rebuild it anyway. */
     static void reset() {
+        if (enabled) lastShownY = currentY();
         enabled = false;
         levels = new IntArrayList();
         index = 0;
     }
 
-    private static void collectLevels() {
-        int shownY = enabled ? currentY() : Integer.MIN_VALUE;
+    /** Rebuilds the level list and keeps showing keepY if it still holds cells, else the lowest level. */
+    private static void collectLevels(int keepY) {
         IntSortedSet distinct = new IntRBTreeSet();
         for (Long2ObjectOpenHashMap<BlockState> cells : GhostLayer.bySection.values()) addLevels(distinct, cells);
         if (Config.INSTANCE.showAllSlots)
             for (Long2ObjectOpenHashMap<BlockState> cells : GhostLayer.inactiveSlotCells.values()) addLevels(distinct, cells);
         levels = new IntArrayList(distinct);
-        int found = levels.indexOf(shownY);
+        int found = levels.indexOf(keepY);
         index = found >= 0 ? found : 0;
     }
 
