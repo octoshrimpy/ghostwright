@@ -91,7 +91,7 @@ public final class GhostOperationsSmoke {
             var big = new Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>>();
             for (int index = 0; index < 20000; index++) put(big, new BlockPos(index % 100, 64 + index / 10000, index / 100 % 100), index % 7 == 0 ? Blocks.STONE.defaultBlockState() : Blocks.OAK_PLANKS.defaultBlockState());
             var bigPages = GhostBook.encode(big);
-            require(pages.stream().allMatch(page -> page.length() <= GhostBook.MAX_PAGE_LENGTH), "page too long");
+            require(bigPages.stream().allMatch(page -> page.length() <= GhostBook.MAX_PAGE_LENGTH), "page too long");
             require(GhostBook.decode(bigPages).size() == big.size(), "big book round trip failed");
             System.out.println("book: 20000 dense cells -> " + bigPages.size() + " pages");
             stamps.clear();

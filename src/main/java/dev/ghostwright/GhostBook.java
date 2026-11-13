@@ -131,7 +131,13 @@ final class GhostBook {
         if (cells == null && preview == null) return;
         preview = cells;
         DeletionRenderer.clear();
-        for (long section : (cells != null ? cells : GhostLayer.bySection).keySet()) DeletionRenderer.markDirty(section);
+        if (cells != null) {
+            for (long section : cells.keySet()) DeletionRenderer.markDirty(section);
+        } else {
+            // clear() dropped every mesh, so rebuild what the view draws: this slot plus the other slots when shown.
+            for (long section : GhostLayer.bySection.keySet()) DeletionRenderer.markDirty(section);
+            for (long section : GhostLayer.inactiveSlotCells.keySet()) DeletionRenderer.markDirty(section);
+        }
     }
 
     static boolean valid(ItemStack stack) {

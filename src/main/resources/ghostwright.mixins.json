@@ -9,6 +9,7 @@
     "ClientLevelMixin",
     "ClientPacketListenerMixin",
     "ConnectionMixin",
+    "ContextMenuManagerMixin",
     "DispatcherMixin",
     "KeyboardHandlerMixin",
     "MinecraftMixin",

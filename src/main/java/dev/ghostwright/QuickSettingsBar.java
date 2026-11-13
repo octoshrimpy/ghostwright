@@ -55,7 +55,7 @@ public final class QuickSettingsBar {
         return tr(enabled ? "on" : "off");
     }
 
-    private static boolean keyHeld() {
+    public static boolean keyHeld() {
         return InputConstants.isKeyDown(KeyMappingHelper.getBoundKeyOf(Ghostwright.quickSettings).getValue());
     }
 

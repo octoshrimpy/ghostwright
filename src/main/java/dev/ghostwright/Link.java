@@ -506,7 +506,7 @@ final class Link {
                             if (!peers.contains(from)) peers.add(from);
                             send(socket, from, 'R', token, sent);
                         }
-                        else {
+                        else if (type == 'R') {
                             say(Component.literal("Direct link to " + name + " is up (" + (System.nanoTime() - sent) / 1_000_000 + " ms). Syncing ghost blocks."));
                             new Session(socket, (InetSocketAddress) received.getSocketAddress(), token, name, inviter).run(); // keeps the socket until the link closes
                             return;

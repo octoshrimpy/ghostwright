@@ -536,7 +536,9 @@ public final class GhostLayer {
             }
             for (int remaining = in.readInt(); remaining > 0; remaining--) {
                 long packed = in.readLong();
-                BlockState state = palette[in.readInt()];
+                int paletteIndex = in.readInt();
+                if (paletteIndex < 0 || paletteIndex >= palette.length) throw new IOException("bad palette index " + paletteIndex + " in " + source);
+                BlockState state = palette[paletteIndex];
                 if (state != null) put(into, packed, state);
             }
         }
@@ -600,8 +602,8 @@ public final class GhostLayer {
         Path legacy = DIR.resolve(loadedKey + ".bin");
         try {
             Files.createDirectories(DIR);
-            if (slot == 1) Files.deleteIfExists(legacy);
             write(file, bySection);
+            if (slot == 1) Files.deleteIfExists(legacy);
         } catch (IOException exception) {
             Ghostwright.LOG.warn("Could not write {}", file, exception);
         }
@@ -612,9 +614,12 @@ public final class GhostLayer {
             Files.deleteIfExists(file);
             return;
         }
-        try (OutputStream raw = Files.newOutputStream(file)) {
+        // Write beside the file and swap it in, so a crash mid-save leaves the old slot intact.
+        Path temporary = file.resolveSibling(file.getFileName() + ".tmp");
+        try (OutputStream raw = Files.newOutputStream(temporary)) {
             write(raw, sections);
         }
+        Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
     /** Palette + cells, the on-disk slot format. Closes {@code raw}. */

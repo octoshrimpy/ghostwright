@@ -40,10 +40,10 @@ final class Session {
     private final String name;
     private final boolean inviter;
     private volatile boolean open = true;
-    private volatile int key; // world key hash of the latest local edit (main thread writes)
 
     private final LongArrayList queuedPositions = new LongArrayList();
     private final IntArrayList queuedIds = new IntArrayList();
+    private final IntArrayList queuedWorldKeys = new IntArrayList(); // per edit, so a dimension change can't relabel queued edits
     private int qHead, nextSeq, expect;
     private PeerGhost ghost; // main thread only
     private final TreeMap<Integer, Msg> inflight = new TreeMap<>();
@@ -99,8 +99,7 @@ final class Session {
     }
 
     private synchronized void enqueue(long pos, int id) {
-        key = GhostLayer.keyHash();
-        queuedPositions.add(pos); queuedIds.add(id);
+        queuedPositions.add(pos); queuedIds.add(id); queuedWorldKeys.add(GhostLayer.keyHash());
     }
 
     // ---- session thread ----
@@ -194,8 +193,10 @@ final class Session {
     /** Fill the send window from the queue and resend anything unacked for too long. */
     private synchronized void pump(long now) throws IOException {
         while (inflight.size() < WINDOW && qHead < queuedPositions.size()) {
-            int count = Math.min(PER_MSG, queuedPositions.size() - qHead);
-            ByteBuffer buffer = header('D', 10 + count * 12).putInt(nextSeq).putInt(key).putShort((short) count);
+            int worldKey = queuedWorldKeys.getInt(qHead);
+            int count = 1;
+            while (count < PER_MSG && qHead + count < queuedPositions.size() && queuedWorldKeys.getInt(qHead + count) == worldKey) count++;
+            ByteBuffer buffer = header('D', 10 + count * 12).putInt(nextSeq).putInt(worldKey).putShort((short) count);
             for (int index = 0; index < count; index++) { buffer.putLong(queuedPositions.getLong(qHead + index)); buffer.putInt(queuedIds.getInt(qHead + index)); }
             qHead += count;
             Msg message = new Msg();
@@ -203,7 +204,7 @@ final class Session {
             message.sentAt = System.nanoTime() - 1_000_000_000L; // due now
             inflight.put(nextSeq++, message);
         }
-        if (qHead == queuedPositions.size()) { queuedPositions.clear(); queuedIds.clear(); qHead = 0; }
+        if (qHead == queuedPositions.size()) { queuedPositions.clear(); queuedIds.clear(); queuedWorldKeys.clear(); qHead = 0; }
         for (Msg message : inflight.values())
             if (now - message.sentAt > RESEND_MS * 1_000_000L) {
                 message.sentAt = now;
