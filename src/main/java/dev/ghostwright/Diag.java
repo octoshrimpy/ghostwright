@@ -12,13 +12,14 @@ final class Diag {
     private static final Path FILE = GhostLayer.DIR.resolve("diag.log");
     private static final long MAX_BYTES = 128 * 1024;
     private static final int MAX_ENTRIES = 100;
+    private static final int MAX_STACK_FRAMES = 14;
     private static int entries;
 
     static synchronized void log(String what, Throwable where) {
         if (!Config.INSTANCE.diagnostics || entries++ >= MAX_ENTRIES) return;
         StringBuilder report = new StringBuilder(Instant.now().toString()).append(' ').append(what).append('\n');
         StackTraceElement[] frames = where.getStackTrace();
-        for (int index = 0; index < Math.min(frames.length, 14); index++) report.append("    at ").append(frames[index]).append('\n');
+        for (int index = 0; index < Math.min(frames.length, MAX_STACK_FRAMES); index++) report.append("    at ").append(frames[index]).append('\n');
         try {
             Files.createDirectories(GhostLayer.DIR);
             if (Files.exists(FILE) && Files.size(FILE) > MAX_BYTES)

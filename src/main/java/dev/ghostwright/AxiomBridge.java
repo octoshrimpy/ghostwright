@@ -14,93 +14,126 @@ import java.util.List;
 public final class AxiomBridge {
     private static final String AXIOM_PACKAGE = "com.moulberry.axiom.";
 
-    /** History isolation resolved; ghost mode refuses to start without it. */
-    private static boolean history;
-    private static boolean serverConfig, permissions, flags, editor;
+    /** A ClientEvents gate and the value ghost mode forces it to. */
+    private record ClientFlag(Field field, boolean grantedValue) {}
 
-    private static Field fHistory, fSelHistory, fSelStart, fHistoryId, fPending, fServerConfig, fPerms, fPermAll;
-    private static Constructor<?> newBuffer;
-    private static Method bSize, bGet, bPos, bSetPos, bClear, bPush, createDefault;
+    private record SavedFlag(ClientFlag flag, boolean originalValue) {}
+
+    /** The real history state parked while ghost mode runs on a fresh buffer. */
+    private record ParkedHistory(Object history, Object[] selectionEntries, int selectionPosition, int selectionStart, String historyIdentifier) {}
+
+    /** History isolation resolved; ghost mode refuses to start without it. */
+    private static boolean historyIsolation;
+    private static boolean serverConfigInjection, permissionOverride, clientFlagOverride, editorClose;
+
+    private static Field historyField, selectionHistoryField, selectionHistoryStartField, historyIdentifierField, pendingHistoryIdentifierField;
+    private static Field serverConfigField, permissionsField, allPermissionsField;
+    private static Constructor<?> newHistoryBuffer;
+    private static Method historyBufferSize, historyBufferGetEntry, historyBufferPosition, historyBufferSetPosition, historyBufferClear, historyBufferPush;
+    private static Method createDefaultServerConfig;
     /** ClientEvents gates: allowedOnServer, serverSupportsAxiom, processedServerSupportsAxiom, doHandshake. */
-    private static Field[] fFlags;
-    private static final boolean[] GRANTED = {true, true, true, false};
-    private static Method editorEnabled, editorDisable, sendPending;
+    private static List<ClientFlag> clientFlags = List.of();
+    private static Method editorIsEnabled, editorDisable, sendPendingUpdates;
 
     static void init() {
         if (!GhostOperations.AXIOM) return; // every feature flag stays off
         List<String> missing = new ArrayList<>();
-        Class<?> dispatcher = cls("world_modification.Dispatcher", missing);
-        Class<?> historyBuffer = cls("world_modification.HistoryBuffer", missing);
-        Class<?> entry = cls("world_modification.HistoryEntry", missing);
-        fHistory = field(dispatcher, "history", historyBuffer, true, missing);
-        fSelHistory = field(dispatcher, "activeSelectionHistory", historyBuffer, false, missing);
-        fSelStart = field(dispatcher, "activeSelectionHistoryStart", int.class, true, missing);
-        fHistoryId = field(dispatcher, "historyIdentifier", String.class, true, missing);
-        fPending = field(dispatcher, "pendingHistoryIdentifier", String.class, true, missing);
-        newBuffer = ctor(historyBuffer, missing);
-        bSize = method(historyBuffer, "getSize", false, missing);
-        bGet = method(historyBuffer, "getHistoryEntry", false, missing, int.class);
-        bPos = method(historyBuffer, "getPosition", false, missing);
-        bSetPos = method(historyBuffer, "unsafeSetPosition", false, missing, int.class);
-        bClear = method(historyBuffer, "clear", false, missing);
-        bPush = method(historyBuffer, "push", false, missing, entry);
-        // Loading Dispatcher above applied DispatcherMixin; MixinPlugin verified the hooks landed.
-        if (dispatcher != null && !MixinPlugin.dispatcherHooked) missing.add("Dispatcher hooks (applyBlockBuffer/applyBiomeBuffer/tryLoadHistory)");
-        history = missing.isEmpty();
-
-        int before = missing.size();
-        Class<?> client = cls("AxiomClient", missing);
-        Class<?> serverConfigClass = cls("ServerConfig", missing);
-        fServerConfig = field(client, "serverConfig", serverConfigClass, true, missing);
-        createDefault = method(serverConfigClass, "createDefault", true, missing);
-        serverConfig = missing.size() == before;
-
-        before = missing.size();
-        Class<?> permissionSet = cls("restrictions.AxiomPermissionSet", missing);
-        Class<?> restrictions = cls("restrictions.ClientRestrictions", missing);
-        fPerms = field(restrictions, "permissions", permissionSet, true, missing);
-        fPermAll = field(permissionSet, "ALL", permissionSet, false, missing);
-        permissions = missing.size() == before;
-
-        before = missing.size();
-        Class<?> events = cls("ClientEvents", missing);
-        fFlags = new Field[] {
-            field(events, "allowedOnServer", boolean.class, true, missing),
-            field(events, "serverSupportsAxiom", boolean.class, true, missing),
-            field(events, "processedServerSupportsAxiom", boolean.class, true, missing),
-            field(events, "doHandshake", boolean.class, true, missing)};
-        flags = missing.size() == before;
-
-        before = missing.size();
-        Class<?> editorUi = cls("editor.EditorUI", missing);
-        Class<?> integration = cls("integration.ServerIntegration", missing);
-        editorEnabled = method(editorUi, "isEnabled", true, missing);
-        editorDisable = method(editorUi, "disable", true, missing);
-        sendPending = method(integration, "sendPendingUpdates", true, missing);
-        editor = missing.size() == before;
+        historyIsolation = resolveHistory(missing);
+        serverConfigInjection = resolveServerConfig(missing);
+        permissionOverride = resolvePermissions(missing);
+        clientFlagOverride = resolveClientFlags(missing);
+        editorClose = resolveEditor(missing);
 
         if (!missing.isEmpty()) {
-            List<String> off = new ArrayList<>();
-            if (!history) off.add("ghost mode (history isolation)");
-            if (!serverConfig) off.add("server config injection");
-            if (!permissions) off.add("permission override");
-            if (!flags) off.add("server-support flags (editor UI, tools)");
-            if (!editor) off.add("editor close on exit");
-            Ghostwright.LOG.warn("Axiom internals changed; missing {}. Disabled: {}", missing, off);
+            List<String> disabled = new ArrayList<>();
+            if (!historyIsolation) disabled.add("ghost mode (history isolation)");
+            if (!serverConfigInjection) disabled.add("server config injection");
+            if (!permissionOverride) disabled.add("permission override");
+            if (!clientFlagOverride) disabled.add("server-support flags (editor UI, tools)");
+            if (!editorClose) disabled.add("editor close on exit");
+            Ghostwright.LOG.warn("Axiom internals changed; missing {}. Disabled: {}", missing, disabled);
         }
     }
 
+    private static boolean resolveHistory(List<String> allMissing) {
+        List<String> missing = new ArrayList<>();
+        Class<?> dispatcher = findClass("world_modification.Dispatcher", missing);
+        Class<?> historyBuffer = findClass("world_modification.HistoryBuffer", missing);
+        Class<?> historyEntry = findClass("world_modification.HistoryEntry", missing);
+        historyField = findField(dispatcher, "history", historyBuffer, true, missing);
+        selectionHistoryField = findField(dispatcher, "activeSelectionHistory", historyBuffer, false, missing);
+        selectionHistoryStartField = findField(dispatcher, "activeSelectionHistoryStart", int.class, true, missing);
+        historyIdentifierField = findField(dispatcher, "historyIdentifier", String.class, true, missing);
+        pendingHistoryIdentifierField = findField(dispatcher, "pendingHistoryIdentifier", String.class, true, missing);
+        newHistoryBuffer = findConstructor(historyBuffer, missing);
+        historyBufferSize = findMethod(historyBuffer, "getSize", false, missing);
+        historyBufferGetEntry = findMethod(historyBuffer, "getHistoryEntry", false, missing, int.class);
+        historyBufferPosition = findMethod(historyBuffer, "getPosition", false, missing);
+        historyBufferSetPosition = findMethod(historyBuffer, "unsafeSetPosition", false, missing, int.class);
+        historyBufferClear = findMethod(historyBuffer, "clear", false, missing);
+        historyBufferPush = findMethod(historyBuffer, "push", false, missing, historyEntry);
+        // Loading Dispatcher above applied DispatcherMixin; MixinPlugin verified the hooks landed.
+        if (dispatcher != null && !MixinPlugin.dispatcherHooked) missing.add("Dispatcher hooks (applyBlockBuffer/applyBiomeBuffer/tryLoadHistory)");
+        allMissing.addAll(missing);
+        return missing.isEmpty();
+    }
+
+    private static boolean resolveServerConfig(List<String> allMissing) {
+        List<String> missing = new ArrayList<>();
+        Class<?> client = findClass("AxiomClient", missing);
+        Class<?> serverConfigClass = findClass("ServerConfig", missing);
+        serverConfigField = findField(client, "serverConfig", serverConfigClass, true, missing);
+        createDefaultServerConfig = findMethod(serverConfigClass, "createDefault", true, missing);
+        allMissing.addAll(missing);
+        return missing.isEmpty();
+    }
+
+    private static boolean resolvePermissions(List<String> allMissing) {
+        List<String> missing = new ArrayList<>();
+        Class<?> permissionSet = findClass("restrictions.AxiomPermissionSet", missing);
+        Class<?> restrictions = findClass("restrictions.ClientRestrictions", missing);
+        permissionsField = findField(restrictions, "permissions", permissionSet, true, missing);
+        allPermissionsField = findField(permissionSet, "ALL", permissionSet, false, missing);
+        allMissing.addAll(missing);
+        return missing.isEmpty();
+    }
+
+    private static boolean resolveClientFlags(List<String> allMissing) {
+        List<String> missing = new ArrayList<>();
+        Class<?> events = findClass("ClientEvents", missing);
+        Field allowedOnServer = findField(events, "allowedOnServer", boolean.class, true, missing);
+        Field serverSupportsAxiom = findField(events, "serverSupportsAxiom", boolean.class, true, missing);
+        Field processedServerSupportsAxiom = findField(events, "processedServerSupportsAxiom", boolean.class, true, missing);
+        Field doHandshake = findField(events, "doHandshake", boolean.class, true, missing);
+        allMissing.addAll(missing);
+        if (!missing.isEmpty()) return false;
+        clientFlags = List.of(
+            new ClientFlag(allowedOnServer, true),
+            new ClientFlag(serverSupportsAxiom, true),
+            new ClientFlag(processedServerSupportsAxiom, true),
+            new ClientFlag(doHandshake, false));
+        return true;
+    }
+
+    private static boolean resolveEditor(List<String> allMissing) {
+        List<String> missing = new ArrayList<>();
+        Class<?> editorUi = findClass("editor.EditorUI", missing);
+        Class<?> integration = findClass("integration.ServerIntegration", missing);
+        editorIsEnabled = findMethod(editorUi, "isEnabled", true, missing);
+        editorDisable = findMethod(editorUi, "disable", true, missing);
+        sendPendingUpdates = findMethod(integration, "sendPendingUpdates", true, missing);
+        allMissing.addAll(missing);
+        return missing.isEmpty();
+    }
+
     public static boolean historyAvailable() {
-        return history && MixinPlugin.dispatcherHooked;
+        return historyIsolation && MixinPlugin.dispatcherHooked;
     }
 
     // --- History isolation -------------------------------------------------------------------------
 
-    private static boolean stashed;
-    private static Object sHistory;
-    private static Object[] sSelEntries;
-    private static int sSelPos, sSelStart;
-    private static String sHistoryId, sPending;
+    private static ParkedHistory parkedHistory;
+    private static String pendingIdentifierToRestore;
 
     /**
      * Park Axiom's real undo history and null both identifiers. Every HistoryIO call in Dispatcher (push, undo,
@@ -111,26 +144,24 @@ public final class AxiomBridge {
      * @return false (nothing changed) when the internals are missing or anything fails
      */
     static boolean stashHistory() {
-        if (!history || stashed) return history;
+        if (!historyIsolation || parkedHistory != null) return historyIsolation;
         try {
-            Object sel = fSelHistory.get(null);
-            int entryCount = (int) bSize.invoke(sel);
-            Object[] entries = new Object[entryCount];
-            for (int index = 0; index < entryCount; index++) entries[index] = bGet.invoke(sel, index);
-            sSelEntries = entries;
-            sSelPos = (int) bPos.invoke(sel);
-            sHistory = fHistory.get(null);
-            sSelStart = fSelStart.getInt(null);
-            sHistoryId = (String) fHistoryId.get(null);
-            sPending = (String) fPending.get(null);
-            Object fresh = newBuffer.newInstance();
-            stashed = true;
+            Object selectionHistory = selectionHistoryField.get(null);
+            int entryCount = (int) historyBufferSize.invoke(selectionHistory);
+            Object[] selectionEntries = new Object[entryCount];
+            for (int index = 0; index < entryCount; index++) selectionEntries[index] = historyBufferGetEntry.invoke(selectionHistory, index);
+            ParkedHistory parked = new ParkedHistory(historyField.get(null), selectionEntries,
+                (int) historyBufferPosition.invoke(selectionHistory), selectionHistoryStartField.getInt(null),
+                (String) historyIdentifierField.get(null));
+            pendingIdentifierToRestore = (String) pendingHistoryIdentifierField.get(null);
+            Object freshHistory = newHistoryBuffer.newInstance();
+            parkedHistory = parked;
             // Identifier first: from here on no disk path in Dispatcher is live.
-            fHistoryId.set(null, null);
-            fPending.set(null, null);
-            fHistory.set(null, fresh);
-            bClear.invoke(sel);
-            fSelStart.setInt(null, 0);
+            historyIdentifierField.set(null, null);
+            pendingHistoryIdentifierField.set(null, null);
+            historyField.set(null, freshHistory);
+            historyBufferClear.invoke(selectionHistory);
+            selectionHistoryStartField.setInt(null, 0);
             return true;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
             Ghostwright.LOG.error("Could not isolate Axiom history; ghost mode refused", exception);
@@ -141,37 +172,35 @@ public final class AxiomBridge {
 
     /** Put the real history back exactly as it was (buffers before identifiers, so no disk write sees the ghost one). */
     static void restoreHistory() {
-        if (!stashed) return;
-        stashed = false;
+        ParkedHistory parked = parkedHistory;
+        if (parked == null) return;
+        parkedHistory = null;
         try {
-            fHistory.set(null, sHistory);
-            Object sel = fSelHistory.get(null);
-            bClear.invoke(sel);
-            for (Object entry : sSelEntries) bPush.invoke(sel, entry);
-            bSetPos.invoke(sel, Math.min(sSelPos, (int) bSize.invoke(sel)));
-            fSelStart.setInt(null, sSelStart);
-            fPending.set(null, sPending);
-            fHistoryId.set(null, sHistoryId);
+            historyField.set(null, parked.history);
+            Object selectionHistory = selectionHistoryField.get(null);
+            historyBufferClear.invoke(selectionHistory);
+            for (Object entry : parked.selectionEntries) historyBufferPush.invoke(selectionHistory, entry);
+            historyBufferSetPosition.invoke(selectionHistory, Math.min(parked.selectionPosition, (int) historyBufferSize.invoke(selectionHistory)));
+            selectionHistoryStartField.setInt(null, parked.selectionStart);
+            pendingHistoryIdentifierField.set(null, pendingIdentifierToRestore);
+            historyIdentifierField.set(null, parked.historyIdentifier);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
             Ghostwright.LOG.error("Could not fully restore Axiom history", exception);
-        } finally {
-            sHistory = null;
-            sSelEntries = null;
         }
     }
 
     /** A history switch requested while active is parked and applied when the real history is restored. */
     public static void deferHistoryLoad(String identifier) {
-        sPending = identifier;
+        if (parkedHistory != null) pendingIdentifierToRestore = identifier;
     }
 
     /** Drop only the current ghost world's history when changing dimensions; the parked real history stays intact. */
     static void clearGhostHistory() {
-        if (!stashed) return;
+        if (parkedHistory == null) return;
         try {
-            bClear.invoke(fHistory.get(null));
-            bClear.invoke(fSelHistory.get(null));
-            fSelStart.setInt(null, 0);
+            historyBufferClear.invoke(historyField.get(null));
+            historyBufferClear.invoke(selectionHistoryField.get(null));
+            selectionHistoryStartField.setInt(null, 0);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
             throw new IllegalStateException("Could not clear ghost history on world change", exception);
         }
@@ -179,43 +208,44 @@ public final class AxiomBridge {
 
     // --- Server config / permissions (optional) ----------------------------------------------------
 
-    private static boolean injectedConfig, swappedPerms, swappedFlags;
-    private static Object savedPerms;
-    private static final boolean[] savedFlags = new boolean[4];
+    private static boolean injectedConfig, swappedPermissions;
+    private static Object savedPermissions;
+    private static List<SavedFlag> savedFlags = List.of();
 
     static void grant() {
-        if (serverConfig) {
+        if (serverConfigInjection) {
             try {
-                if (fServerConfig.get(null) == null) {
-                    fServerConfig.set(null, createDefault.invoke(null));
+                if (serverConfigField.get(null) == null) {
+                    serverConfigField.set(null, createDefaultServerConfig.invoke(null));
                     injectedConfig = true;
                 }
             } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
-                serverConfig = false;
+                serverConfigInjection = false;
                 Ghostwright.LOG.warn("Axiom server config injection failed; disabled", exception);
             }
         }
-        if (permissions) {
+        // A repeated grant must not save the already-granted values as the originals to restore.
+        if (permissionOverride && !swappedPermissions) {
             try {
-                Object all = fPermAll.get(null);
-                savedPerms = fPerms.get(null);
-                fPerms.set(null, all);
-                swappedPerms = true;
+                savedPermissions = permissionsField.get(null);
+                permissionsField.set(null, allPermissionsField.get(null));
+                swappedPermissions = true;
             } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
-                permissions = false;
+                permissionOverride = false;
                 Ghostwright.LOG.warn("Axiom permission override failed; disabled", exception);
             }
         }
         // ClientEvents' tick returns early (consuming every Axiom keybind, incl. N and Alt) unless the server
         // supports Axiom. Mark it supported and already processed, and skip the Hello handshake (+ auth lookup).
         // remotelyDisabled is deliberately left alone.
-        if (flags) {
+        if (clientFlagOverride && savedFlags.isEmpty()) {
             try {
-                for (int flag = 0; flag < 4; flag++) savedFlags[flag] = fFlags[flag].getBoolean(null);
-                swappedFlags = true;
-                for (int flag = 0; flag < 4; flag++) fFlags[flag].setBoolean(null, GRANTED[flag]);
+                List<SavedFlag> originals = new ArrayList<>();
+                for (ClientFlag flag : clientFlags) originals.add(new SavedFlag(flag, flag.field.getBoolean(null)));
+                savedFlags = originals;
+                for (ClientFlag flag : clientFlags) flag.field.setBoolean(null, flag.grantedValue);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
-                flags = false;
+                clientFlagOverride = false;
                 Ghostwright.LOG.warn("Axiom server-support flag override failed; disabled", exception);
             }
         }
@@ -226,10 +256,10 @@ public final class AxiomBridge {
      * creative slots) into the cancelled send / firewall so nothing is left to leak after exit.
      */
     static void closeEditor() {
-        if (!editor) return;
+        if (!editorClose) return;
         try {
-            if ((boolean) editorEnabled.invoke(null)) editorDisable.invoke(null);
-            sendPending.invoke(null);
+            if ((boolean) editorIsEnabled.invoke(null)) editorDisable.invoke(null);
+            sendPendingUpdates.invoke(null);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
             Ghostwright.LOG.warn("Could not close Axiom editor", exception);
         }
@@ -237,28 +267,30 @@ public final class AxiomBridge {
 
     static void revoke() {
         try {
-            if (injectedConfig) fServerConfig.set(null, null);
-            if (swappedPerms) fPerms.set(null, savedPerms);
-            if (swappedFlags) for (int flag = 0; flag < 4; flag++) fFlags[flag].setBoolean(null, savedFlags[flag]);
+            if (injectedConfig) serverConfigField.set(null, null);
+            if (swappedPermissions) permissionsField.set(null, savedPermissions);
+            for (SavedFlag saved : savedFlags) saved.flag.field.setBoolean(null, saved.originalValue);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
             Ghostwright.LOG.warn("Could not restore Axiom config/permissions", exception);
         }
-        injectedConfig = swappedPerms = swappedFlags = false;
-        savedPerms = null;
+        injectedConfig = swappedPermissions = false;
+        savedPermissions = null;
+        savedFlags = List.of();
     }
 
     // --- Lookup helpers: each records a readable name on failure and returns null ----------------
 
-    private static Class<?> cls(String name, List<String> missing) {
+    private static Class<?> findClass(String name, List<String> missing) {
         try {
             return Class.forName(AXIOM_PACKAGE + name, false, AxiomBridge.class.getClassLoader());
         } catch (ClassNotFoundException | LinkageError exception) {
+            Ghostwright.LOG.debug("Axiom class {} not found", name, exception);
             missing.add(name);
             return null;
         }
     }
 
-    private static Field field(Class<?> owner, String name, Class<?> type, boolean writable, List<String> missing) {
+    private static Field findField(Class<?> owner, String name, Class<?> type, boolean writable, List<String> missing) {
         try {
             if (owner != null && type != null) {
                 Field candidate = owner.getDeclaredField(name);
@@ -268,38 +300,45 @@ public final class AxiomBridge {
                     return candidate;
                 }
             }
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
+            Ghostwright.LOG.debug("Axiom field {} could not be resolved", name, exception);
         }
-        missing.add((owner == null ? "?" : owner.getSimpleName()) + "." + name);
+        missing.add(ownerName(owner) + "." + name);
         return null;
     }
 
-    private static Method method(Class<?> owner, String name, boolean isStatic, List<String> missing, Class<?>... params) {
+    private static Method findMethod(Class<?> owner, String name, boolean isStatic, List<String> missing, Class<?>... parameterTypes) {
         try {
             if (owner != null) {
-                for (Class<?> parameterType : params) if (parameterType == null) throw new NoSuchMethodException();
-                Method candidate = owner.getDeclaredMethod(name, params);
+                for (Class<?> parameterType : parameterTypes) if (parameterType == null) throw new NoSuchMethodException();
+                Method candidate = owner.getDeclaredMethod(name, parameterTypes);
                 if (Modifier.isStatic(candidate.getModifiers()) == isStatic) {
                     candidate.setAccessible(true);
                     return candidate;
                 }
             }
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
+            Ghostwright.LOG.debug("Axiom method {} could not be resolved", name, exception);
         }
-        missing.add((owner == null ? "?" : owner.getSimpleName()) + "." + name + "()");
+        missing.add(ownerName(owner) + "." + name + "()");
         return null;
     }
 
-    private static Constructor<?> ctor(Class<?> owner, List<String> missing) {
+    private static Constructor<?> findConstructor(Class<?> owner, List<String> missing) {
         try {
             if (owner != null) {
                 Constructor<?> constructor = owner.getDeclaredConstructor();
                 constructor.setAccessible(true);
                 return constructor;
             }
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
+            Ghostwright.LOG.debug("Axiom constructor of {} could not be resolved", ownerName(owner), exception);
         }
-        missing.add((owner == null ? "?" : owner.getSimpleName()) + ".<init>()");
+        missing.add(ownerName(owner) + ".<init>()");
         return null;
+    }
+
+    private static String ownerName(Class<?> owner) {
+        return owner == null ? "?" : owner.getSimpleName();
     }
 }
