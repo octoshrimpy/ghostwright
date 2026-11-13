@@ -1,6 +1,5 @@
 package dev.ghostwright;
 
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -21,23 +20,35 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.block.state.BlockState;
 
 /** Slot <-> held book, in Latch & Label's format: header line, then base64(gzip(data)) cut into 1024-char pages. */
 // ponytail: positions are absolute and a dimension is not recorded; import lands in the dimension you are in. Add a header field to pin it.
 final class GhostBook {
     static final String HEADER = "Ghostwright 1\n";
-    static final int MAX_PAGE_LENGTH = 1024, MAX_PAGES = 100, MAX_DECOMPRESSED = 4 * 1024 * 1024;
+    private static final int BYTES_PER_MIB = 1024 * 1024;
+    static final int MAX_PAGE_LENGTH = 1024, MAX_PAGES = 100, MAX_DECOMPRESSED = 4 * BYTES_PER_MIB;
     // Vanilla kicks on rapid book edits.
     private static final long MIN_WRITE_INTERVAL_MS = 2000L;
     private static long lastWriteMs;
 
+    // Import button and opacity slider laid out under the vanilla book screen (its Done/Sign row sits at y 196).
+    private static final int BUTTON_WIDTH = 200, BUTTON_HEIGHT = 20;
+    private static final int BUTTON_MAX_Y = 220;
+    private static final int BUTTON_BOTTOM_MARGIN = 48;
+    private static final int SLIDER_OFFSET_Y = 24;
+    private static final int MAX_OPACITY = 255, MIN_OPACITY = 16;
+    private static final int OPACITY_RANGE = MAX_OPACITY - MIN_OPACITY;
+
+    /** Held Ghostwright book (in ghost mode, or ghost blocks shown): the renderer draws its cells instead of the slot. */
+    static SectionedCells preview;
+    private static Object previewOf; // book content component; immutable, so identity tells when it changed
+
     private GhostBook() {}
 
-    static List<String> encode(Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> cells) throws IOException {
+    static List<String> encode(SectionedCells cells) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (GZIPOutputStream gzip = new GZIPOutputStream(bytes)) {
-            GhostLayer.write(gzip, cells);
+            LayerStorage.write(gzip, cells);
         }
         String payload = HEADER + Base64.getEncoder().encodeToString(bytes.toByteArray());
         List<String> pages = new ArrayList<>();
@@ -46,30 +57,31 @@ final class GhostBook {
         return pages;
     }
 
-    static Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> decode(List<String> pages) throws IOException {
+    static SectionedCells decode(List<String> pages) throws IOException {
         String text = String.join("", pages);
         if (!text.startsWith(HEADER)) throw new IOException("not a Ghostwright book");
         byte[] compressed = Base64.getDecoder().decode(text.substring(HEADER.length()).strip());
         try (GZIPInputStream gzip = new GZIPInputStream(new ByteArrayInputStream(compressed))) {
             byte[] data = gzip.readNBytes(MAX_DECOMPRESSED + 1);
-            if (data.length > MAX_DECOMPRESSED) throw new IOException("book data exceeds 4 MiB");
-            var cells = new Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>>();
-            GhostLayer.read(new ByteArrayInputStream(data), cells, "book");
+            if (data.length > MAX_DECOMPRESSED) throw new IOException("book data exceeds " + MAX_DECOMPRESSED / BYTES_PER_MIB + " MiB");
+            SectionedCells cells = new SectionedCells();
+            LayerStorage.read(new ByteArrayInputStream(data), cells, "book");
             return cells;
         }
     }
 
+    /** The text of each page; empty when the stack is not a book or has no content to read. */
     private static List<String> pagesOf(ItemStack stack) {
         List<String> pages = new ArrayList<>();
         if (stack.is(Items.WRITTEN_BOOK)) {
             var content = stack.get(DataComponents.WRITTEN_BOOK_CONTENT);
-            if (content == null) return null;
+            if (content == null) return pages;
             content.pages().forEach(page -> pages.add(page.raw().getString()));
         } else if (stack.is(Items.WRITABLE_BOOK)) {
             var content = stack.get(DataComponents.WRITABLE_BOOK_CONTENT);
-            if (content == null) return null;
+            if (content == null) return pages;
             content.pages().forEach(page -> pages.add(page.raw()));
-        } else return null;
+        }
         return pages;
     }
 
@@ -79,25 +91,26 @@ final class GhostBook {
         if (mc.player == null || !(GhostMode.active() || Config.INSTANCE.showGhostBlocks)) return;
         if (!GhostWand.ctrl()) return;
         if (!valid(mc.player.getMainHandItem())) return;
-        int buttonY = Math.min(220, height - 48); // below the book's Done/Sign row (y 196)
+        int buttonY = Math.min(BUTTON_MAX_Y, height - BUTTON_BOTTOM_MARGIN);
         int slot = GhostLayer.slot();
+        int buttonX = width / 2 - BUTTON_WIDTH / 2;
         Screens.getWidgets(screen).add(
             Button.builder(tr("import_button", slot), button -> {
                 Component result = importBook(mc, slot);
                 mc.setScreenAndShow(null);
                 if (mc.player != null) mc.player.sendOverlayMessage(result);
-            }).bounds(width / 2 - 100, buttonY, 200, 20).build());
-        Screens.getWidgets(screen).add(new OpacitySlider(width / 2 - 100, buttonY + 24));
+            }).bounds(buttonX, buttonY, BUTTON_WIDTH, BUTTON_HEIGHT).build());
+        Screens.getWidgets(screen).add(new OpacitySlider(buttonX, buttonY + SLIDER_OFFSET_Y));
     }
 
     private static final class OpacitySlider extends AbstractSliderButton {
         OpacitySlider(int left, int top) {
-            super(left, top, 200, 20, Component.empty(), (Config.INSTANCE.ghostOpacity - 16) / 239.0);
+            super(left, top, BUTTON_WIDTH, BUTTON_HEIGHT, Component.empty(), (Config.INSTANCE.ghostOpacity - MIN_OPACITY) / (double) OPACITY_RANGE);
             updateMessage();
         }
-        @Override protected void updateMessage() { setMessage(tr("opacity", Math.round(Config.INSTANCE.ghostOpacity * 100 / 255f))); }
+        @Override protected void updateMessage() { setMessage(tr("opacity", Math.round(Config.INSTANCE.ghostOpacity * 100 / (float) MAX_OPACITY))); }
         @Override protected void applyValue() {
-            Config.INSTANCE.ghostOpacity = 16 + (int) Math.round(value * 239);
+            Config.INSTANCE.ghostOpacity = MIN_OPACITY + (int) Math.round(value * OPACITY_RANGE);
             DeletionRenderer.configChanged(); // live re-bake while dragging
         }
         @Override public void onRelease(MouseButtonEvent event) {
@@ -105,10 +118,6 @@ final class GhostBook {
             Config.save();
         }
     }
-
-    /** Held Ghostwright book (in ghost mode, or ghost blocks shown): the renderer draws its cells instead of the slot. */
-    static Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> preview;
-    private static Object previewOf; // book content component; immutable, so identity tells when it changed
 
     static void tickPreview(Minecraft mc) {
         Object content = null;
@@ -119,8 +128,8 @@ final class GhostBook {
         }
         if (content == previewOf) return;
         previewOf = content;
-        Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> cells = null;
-        List<String> pages = content == null ? null : pagesOf(mc.player.getMainHandItem());
+        SectionedCells cells = null;
+        List<String> pages = content == null ? List.of() : pagesOf(mc.player.getMainHandItem());
         if (isGhostwrightBook(pages)) {
             try {
                 cells = decode(pages);
@@ -145,27 +154,22 @@ final class GhostBook {
     }
 
     private static boolean isGhostwrightBook(List<String> pages) {
-        return pages != null && !pages.isEmpty() && pages.get(0).startsWith(HEADER);
-    }
-
-    private static int cellCount(Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> cells) {
-        int count = 0;
-        for (var section : cells.values()) count += section.size();
-        return count;
+        return !pages.isEmpty() && pages.get(0).startsWith(HEADER);
     }
 
     private static Component tr(String key, Object... args) {
         return Component.translatable("ghostwright.book." + key, args);
     }
 
-    private static Component precheck(Minecraft mc, int slot) {
+    /** An error message for a request that cannot proceed, or null when it is fine. */
+    private static Component validateRequest(Minecraft mc, int slot) {
         if (mc.player == null || mc.level == null) return tr("no_player");
-        if (slot < 1 || slot > GhostLayer.MAX_SLOT) return tr("bad_slot", GhostLayer.MAX_SLOT);
+        if (!GhostLayer.isValidSlot(slot)) return tr("bad_slot", GhostLayer.MAX_SLOT);
         return null;
     }
 
     static Component export(Minecraft mc, int slot) {
-        Component bad = precheck(mc, slot);
+        Component bad = validateRequest(mc, slot);
         if (bad != null) return bad;
         if (GhostMode.active()) return tr("ghost_mode"); // needs the real held book; ghost mode has exportSelection
         if (!mc.player.getMainHandItem().is(Items.WRITABLE_BOOK)) return tr("no_writable_book");
@@ -181,13 +185,13 @@ final class GhostBook {
         if (mc.player == null || mc.level == null) return tr("no_player");
         int slot = GhostMode.realBookSlot(mc.player);
         if (slot < 0) return tr("no_real_book");
-        var cells = GhostSelection.size() == 0 ? GhostLayer.bySection : GhostSelection.subset(GhostLayer.bySection, GhostSelection.cells());
+        SectionedCells cells = GhostSelection.size() == 0 ? GhostLayer.bySection : GhostSelection.subset(GhostLayer.bySection, GhostSelection.cells());
         return send(mc, cells, GhostLayer.slot(), slot);
     }
 
-    private static Component send(Minecraft mc, Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> cells, int ghostSlot, int bookSlot) {
+    private static Component send(Minecraft mc, SectionedCells cells, int ghostSlot, int bookSlot) {
         List<String> pages;
-        int count = cellCount(cells);
+        int count = cells.cellCount();
         if (count == 0) return tr("empty_slot", ghostSlot);
         try {
             pages = encode(cells);
@@ -198,17 +202,17 @@ final class GhostBook {
         long now = System.currentTimeMillis();
         if (now - lastWriteMs < MIN_WRITE_INTERVAL_MS) return tr("too_fast");
         lastWriteMs = now;
-        // Empty title: the server keeps a writable draft instead of signing it.
+        // The edit packet carries no title, so the server keeps a writable draft instead of signing it.
         GhostMode.sendBook(mc, bookSlot, pages);
         return tr("exported", count, ghostSlot, pages.size());
     }
 
     static Component importBook(Minecraft mc, int slot) {
-        Component bad = precheck(mc, slot);
+        Component bad = validateRequest(mc, slot);
         if (bad != null) return bad;
         List<String> pages = pagesOf(mc.player.getMainHandItem());
-        if (pages == null || pages.isEmpty()) return tr("no_book");
-        Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> cells;
+        if (pages.isEmpty()) return tr("no_book");
+        SectionedCells cells;
         try {
             cells = decode(pages);
         } catch (IOException | RuntimeException exception) {
@@ -216,6 +220,6 @@ final class GhostBook {
             return tr("invalid", exception.getMessage());
         }
         if (!Session.ALL.isEmpty() && slot == GhostLayer.slot()) return tr("linked");
-        return GhostLayer.importCells(mc, slot, cells) ? tr("imported", cellCount(cells), slot) : tr("failed", "see log");
+        return GhostLayer.importCells(mc, slot, cells) ? tr("imported", cells.cellCount(), slot) : tr("failed", "see log");
     }
 }

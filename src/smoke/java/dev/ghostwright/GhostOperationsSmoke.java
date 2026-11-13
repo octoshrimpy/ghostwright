@@ -28,8 +28,8 @@ public final class GhostOperationsSmoke {
         Field field = GhostLayer.class.getDeclaredField("bySection");
         field.setAccessible(true);
         @SuppressWarnings("unchecked")
-        var sections = (Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>>) field.get(null);
-        var original = new Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>>();
+        var sections = (SectionedCells) field.get(null);
+        var original = new SectionedCells();
         original.putAll(sections);
         try {
             sections.clear();
@@ -78,9 +78,9 @@ public final class GhostOperationsSmoke {
             stamps.put(deleted.asLong(), 1_000L);
             var recentCells = GhostLayer.changedSince(5_000L);
             require(recentCells.size() == 1 && recentCells.containsKey(placed.asLong()), "recent-edit filter wrong");
-            var target = new Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>>();
+            var target = new SectionedCells();
             put(target, placed, Blocks.COBBLESTONE.defaultBlockState());
-            GhostLayer.merge(target, recentCells);
+            target.mergeCells(recentCells);
             require(target.get(SectionPos.blockToSection(placed.asLong())).get(placed.asLong()) == sections.get(SectionPos.blockToSection(placed.asLong())).get(placed.asLong()), "merge did not overwrite");
             var pages = GhostBook.encode(sections);
             require(pages.getFirst().startsWith(GhostBook.HEADER), "book header missing");
@@ -88,7 +88,7 @@ public final class GhostOperationsSmoke {
             require(decoded.size() == sections.size(), "book round trip lost sections");
             for (var section : sections.long2ObjectEntrySet())
                 require(decoded.get(section.getLongKey()).equals(section.getValue()), "book round trip changed cells");
-            var big = new Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>>();
+            var big = new SectionedCells();
             for (int index = 0; index < 20000; index++) put(big, new BlockPos(index % 100, 64 + index / 10000, index / 100 % 100), index % 7 == 0 ? Blocks.STONE.defaultBlockState() : Blocks.OAK_PLANKS.defaultBlockState());
             var bigPages = GhostBook.encode(big);
             require(bigPages.stream().allMatch(page -> page.length() <= GhostBook.MAX_PAGE_LENGTH), "page too long");
@@ -106,8 +106,8 @@ public final class GhostOperationsSmoke {
         }
     }
 
-    private static void put(Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> sections, BlockPos pos, BlockState state) {
-        sections.computeIfAbsent(SectionPos.blockToSection(pos.asLong()), key -> new Long2ObjectOpenHashMap<>()).put(pos.asLong(), state);
+    private static void put(SectionedCells sections, BlockPos pos, BlockState state) {
+        sections.putCell(pos.asLong(), state);
     }
 
     private static void require(boolean condition, String message) {

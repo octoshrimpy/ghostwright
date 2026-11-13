@@ -22,6 +22,7 @@ import net.minecraft.world.level.chunk.PalettedContainer;
  * which holds the ghost blocks. Mirrors what Axiom's own server handler returns.
  */
 public final class LocalChunkData {
+    private static final int SECTION_SIZE = 16;
     private LocalChunkData() {}
 
     /**
@@ -69,9 +70,9 @@ public final class LocalChunkData {
             PalettedContainer<BlockState> container = section.getStates();
             states.put(key, container.copy());
             if (!entitiesInSections || !section.maybeHas(BlockState::hasBlockEntity)) continue;
-            for (int localY = 0; localY < 16; localY++) for (int localZ = 0; localZ < 16; localZ++) for (int localX = 0; localX < 16; localX++) {
+            for (int localY = 0; localY < SECTION_SIZE; localY++) for (int localZ = 0; localZ < SECTION_SIZE; localZ++) for (int localX = 0; localX < SECTION_SIZE; localX++) {
                 if (!container.get(localX, localY, localZ).hasBlockEntity()) continue;
-                pos.set(sectionX * 16 + localX, sectionY * 16 + localY, sectionZ * 16 + localZ);
+                pos.set(sectionX * SECTION_SIZE + localX, sectionY * SECTION_SIZE + localY, sectionZ * SECTION_SIZE + localZ);
                 BlockEntity blockEntity = chunk.getBlockEntity(pos);
                 if (blockEntity != null) blockEntityData.put(pos.asLong(), CompressedBlockEntity.compress(blockEntity.saveWithoutMetadata(level.registryAccess()), scratch));
             }
