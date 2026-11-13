@@ -73,6 +73,7 @@ public final class GhostLayer {
         ArrayList<BlockPos> positions = new ArrayList<>(List.of(pos));
         ArrayList<BlockState> statesBefore = new ArrayList<>(List.of(before)), statesAfter = new ArrayList<>(List.of(state));
         reshapeNeighbours(level, pos, state, positions, statesBefore, statesAfter);
+        FluidSpread.addFlow(level, pos, before, state, positions, statesBefore, statesAfter);
         if (GhostOperations.AXIOM) AxiomOperations.pushBlocks(positions, statesBefore, statesAfter, description);
         else LocalHistory.push(description, () -> setBlocks(positions, statesBefore), () -> setBlocks(positions, statesAfter));
         return true;
