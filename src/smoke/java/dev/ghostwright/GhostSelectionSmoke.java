@@ -14,10 +14,10 @@ public final class GhostSelectionSmoke {
     public static void main(String[] args) {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-        var cells = new Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>>();
+        var cells = new SectionedCells();
         BlockPos[] positions = {new BlockPos(0, 64, 0), new BlockPos(5, 66, -3), new BlockPos(-20, 64, 20)};
         for (BlockPos position : positions)
-            cells.computeIfAbsent(SectionPos.blockToSection(position.asLong()), key -> new Long2ObjectOpenHashMap<>()).put(position.asLong(), Blocks.STONE.defaultBlockState());
+            cells.putCell(position.asLong(), Blocks.STONE.defaultBlockState());
         var selection = new LongOpenHashSet();
         // corners in reverse order, inclusive: catches (5,66,-3) and (0,64,0) only
         require(GhostSelection.apply(cells, new BlockPos(5, 66, 0), new BlockPos(0, 64, -3), true, selection) == 2, "select count");
