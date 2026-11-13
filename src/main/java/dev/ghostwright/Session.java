@@ -14,12 +14,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.phys.Vec3;
-import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * One live link to a peer, born from a successful hole-punch. Ghost-layer edits go out over a tiny reliable,
@@ -30,11 +30,41 @@ import net.minecraft.world.level.block.state.BlockState;
 final class Session {
     static final List<Session> ALL = new CopyOnWriteArrayList<>();
     static final int MAGIC = 0x47575031; // "GWP1"
-    private static final int PER_MSG = 90, WINDOW = 32, RESEND_MS = 300, TIMEOUT_MS = 10_000;
+    static final int HEADER_SIZE = 4 + 4 + 1; // magic, token, type
+    static final char TYPE_PING = 'P';
+    static final char TYPE_PONG = 'R';
+    private static final char TYPE_EDITS = 'D';
+    private static final char TYPE_ACK = 'K';
+    private static final char TYPE_STATE = 'S';
 
-    private static final class Msg { byte[] data; long sentAt; }
+    private static final int MAX_EDITS_PER_PACKET = 90;
+    private static final int SEND_WINDOW_PACKETS = 32;
+    private static final long RESEND_AFTER_NANOS = 300_000_000L;
+    private static final long TIMEOUT_NANOS = 10_000_000_000L;
+    private static final long PING_INTERVAL_NANOS = 1_000_000_000L;
+    private static final long DUE_IMMEDIATELY_OFFSET_NANOS = 1_000_000_000L; // any value above RESEND_AFTER_NANOS
+    private static final int SOCKET_POLL_MILLIS = 50;
+    private static final int RECEIVE_BUFFER_SIZE = 1500;
+    private static final int EDITS_BODY_FIXED_SIZE = 4 + 4 + 2; // sequence, world key, count
+    private static final int EDIT_SIZE = 8 + 4; // packed position, block state id
+    private static final int ACK_BODY_SIZE = 4;
+    private static final int STATE_BODY_SIZE = 4 + 3 * 8 + 3 * 4 + 1 + 1 + 2 * 4; // see the class comment
+    private static final int FLAG_GHOST_MODE = 1;
+    private static final int FLAG_SHIFT_KEY = 2;
+    private static final double MAX_HORIZONTAL_COORDINATE = 3e7;
+    private static final double MAX_VERTICAL_COORDINATE = 1e5;
 
-    private final DatagramSocket sock;
+    private static final class InflightPacket {
+        final byte[] data;
+        long sentAtNanos;
+
+        InflightPacket(byte[] data, long sentAtNanos) {
+            this.data = data;
+            this.sentAtNanos = sentAtNanos;
+        }
+    }
+
+    private final DatagramSocket socket;
     private final InetSocketAddress peer;
     private final int token;
     private final String name;
@@ -44,21 +74,25 @@ final class Session {
     private final LongArrayList queuedPositions = new LongArrayList();
     private final IntArrayList queuedIds = new IntArrayList();
     private final IntArrayList queuedWorldKeys = new IntArrayList(); // per edit, so a dimension change can't relabel queued edits
-    private int qHead, nextSeq, expect;
+    private int queueHead, nextSequence, expectedSequence;
     private PeerGhost ghost; // main thread only
-    private final TreeMap<Integer, Msg> inflight = new TreeMap<>();
+    private final TreeMap<Integer, InflightPacket> inflight = new TreeMap<>();
 
-    Session(DatagramSocket sock, InetSocketAddress peer, int token, String name, boolean inviter) {
-        this.sock = sock; this.peer = peer; this.token = token; this.name = name; this.inviter = inviter;
+    Session(DatagramSocket socket, InetSocketAddress peer, int token, String name, boolean inviter) {
+        this.socket = socket;
+        this.peer = peer;
+        this.token = token;
+        this.name = name;
+        this.inviter = inviter;
     }
 
     // ---- main thread ----
 
     /** A local ghost edit (null = back to the real block) goes to every peer. */
-    static void broadcast(long pos, BlockState state) {
+    static void broadcast(long packedPosition, BlockState state) {
         if (ALL.isEmpty()) return;
         int id = state == null ? -1 : Block.getId(state);
-        for (Session session : ALL) session.enqueue(pos, id);
+        for (Session session : ALL) session.enqueue(packedPosition, id);
     }
 
     String name() { return name; }
@@ -69,21 +103,23 @@ final class Session {
         if (ALL.isEmpty() || player == null) return;
         boolean ghostMode = GhostMode.active();
         for (Session session : ALL) {
-            ByteBuffer buffer = session.header('S', 50).putInt(GhostLayer.keyHash())
+            ByteBuffer buffer = session.header(TYPE_STATE, STATE_BODY_SIZE).putInt(GhostLayer.keyHash())
                 .putDouble(player.getX()).putDouble(player.getY()).putDouble(player.getZ())
                 .putFloat(player.getYRot()).putFloat(player.getXRot()).putFloat(player.getYHeadRot())
-                .put((byte) player.getPose().ordinal()).put((byte) ((ghostMode ? 1 : 0) | (player.isShiftKeyDown() ? 2 : 0)))
+                .put((byte) player.getPose().ordinal()).put((byte) ((ghostMode ? FLAG_GHOST_MODE : 0) | (player.isShiftKeyDown() ? FLAG_SHIFT_KEY : 0)))
                 .putInt(BuiltInRegistries.ITEM.getId(player.getMainHandItem().getItem()))
                 .putInt(BuiltInRegistries.ITEM.getId(player.getOffhandItem().getItem()));
             try {
-                session.sock.send(new DatagramPacket(buffer.array(), buffer.capacity(), session.peer));
+                session.socket.send(new DatagramPacket(buffer.array(), buffer.capacity(), session.peer));
             } catch (IOException exception) {
                 Ghostwright.LOG.debug("State send failed", exception); // the session thread notices a dead socket
             }
         }
     }
 
-    static void closeAll() { for (Session session : ALL) session.open = false; }
+    static void closeAll() {
+        for (Session session : ALL) session.open = false;
+    }
 
     /**
      * Inviter wins: the inviter sends its whole layer, the invitee backs its own up and drops it first. A union can't
@@ -98,8 +134,10 @@ final class Session {
             }
     }
 
-    private synchronized void enqueue(long pos, int id) {
-        queuedPositions.add(pos); queuedIds.add(id); queuedWorldKeys.add(GhostLayer.keyHash());
+    private synchronized void enqueue(long packedPosition, int blockStateId) {
+        queuedPositions.add(packedPosition);
+        queuedIds.add(blockStateId);
+        queuedWorldKeys.add(GhostLayer.keyHash());
     }
 
     // ---- session thread ----
@@ -107,23 +145,27 @@ final class Session {
     void run() {
         ALL.add(this);
         Minecraft.getInstance().execute(inviter ? this::snapshot : () -> GhostLayer.adoptPeer(Minecraft.getInstance(), name)); // queued before any peer edit
-        long lastRx = System.nanoTime(), lastPing = 0;
-        byte[] receiveBuffer = new byte[1500];
-        try (sock) {
-            sock.setSoTimeout(50);
-            while (open && System.nanoTime() - lastRx < TIMEOUT_MS * 1_000_000L) {
+        long lastReceiveNanos = System.nanoTime(), lastPingNanos = 0;
+        byte[] receiveBuffer = new byte[RECEIVE_BUFFER_SIZE];
+        try (socket) {
+            socket.setSoTimeout(SOCKET_POLL_MILLIS);
+            while (open && System.nanoTime() - lastReceiveNanos < TIMEOUT_NANOS) {
                 long now = System.nanoTime();
-                if (now - lastPing > 1_000_000_000L) { lastPing = now; sendPing('P', now); }
+                if (now - lastPingNanos > PING_INTERVAL_NANOS) {
+                    lastPingNanos = now;
+                    sendPing(TYPE_PING, now);
+                }
                 pump(now);
                 try {
                     DatagramPacket datagram = new DatagramPacket(receiveBuffer, receiveBuffer.length);
-                    sock.receive(datagram);
+                    socket.receive(datagram);
                     if (!peer.equals(datagram.getSocketAddress())) continue;
                     ByteBuffer buffer = ByteBuffer.wrap(receiveBuffer, 0, datagram.getLength());
-                    if (datagram.getLength() < 9 || buffer.getInt() != MAGIC || buffer.getInt() != token) continue;
-                    lastRx = now;
+                    if (datagram.getLength() < HEADER_SIZE || buffer.getInt() != MAGIC || buffer.getInt() != token) continue;
+                    lastReceiveNanos = now;
                     handle((char) buffer.get(), buffer);
                 } catch (SocketTimeoutException ignored) {
+                    // no packet this poll; loop to pump and ping
                 } catch (RuntimeException bad) { // short/garbled packet
                     Ghostwright.LOG.debug("Bad session packet", bad);
                 }
@@ -139,31 +181,38 @@ final class Session {
 
     private void handle(char type, ByteBuffer buffer) throws IOException {
         switch (type) {
-            case 'P' -> sendPing('R', buffer.getLong());
-            case 'K' -> {
-                int next = buffer.getInt();
-                synchronized (this) { inflight.headMap(next).clear(); }
+            case TYPE_PING -> sendPing(TYPE_PONG, buffer.getLong());
+            case TYPE_ACK -> {
+                int nextExpectedByPeer = buffer.getInt();
+                synchronized (this) { inflight.headMap(nextExpectedByPeer).clear(); }
             }
-            case 'D' -> {
-                int seq = buffer.getInt(), worldKey = buffer.getInt(), count = buffer.getShort();
-                if (seq == expect && count >= 0 && count <= PER_MSG) {
-                    expect++;
-                    long[] pos = new long[count]; int[] id = new int[count];
-                    for (int index = 0; index < count; index++) { pos[index] = buffer.getLong(); id[index] = buffer.getInt(); }
-                    Minecraft.getInstance().execute(() -> apply(worldKey, pos, id));
+            case TYPE_EDITS -> {
+                int sequence = buffer.getInt(), worldKey = buffer.getInt(), count = buffer.getShort();
+                if (sequence == expectedSequence && count >= 0 && count <= MAX_EDITS_PER_PACKET) {
+                    expectedSequence++;
+                    long[] packedPositions = new long[count];
+                    int[] blockStateIds = new int[count];
+                    for (int index = 0; index < count; index++) {
+                        packedPositions[index] = buffer.getLong();
+                        blockStateIds[index] = buffer.getInt();
+                    }
+                    Minecraft.getInstance().execute(() -> apply(worldKey, packedPositions, blockStateIds));
                 }
-                ByteBuffer ack = header('K', 4).putInt(expect);
-                sock.send(new DatagramPacket(ack.array(), ack.capacity(), peer));
+                ByteBuffer ack = header(TYPE_ACK, ACK_BODY_SIZE).putInt(expectedSequence);
+                socket.send(new DatagramPacket(ack.array(), ack.capacity(), peer));
             }
-            case 'S' -> state(buffer);
+            case TYPE_STATE -> state(buffer);
             default -> {}
         }
     }
 
-    static boolean sane(double peerX, double peerY, double peerZ, float yRot, float xRot, float yHead, int pose, int main, int off, int items) {
-        return Math.abs(peerX) < 3e7 && Math.abs(peerZ) < 3e7 && Math.abs(peerY) < 1e5 // false for NaN
+    static boolean sane(double peerX, double peerY, double peerZ, float yRot, float xRot, float yHead, int pose,
+                        int mainHandItemId, int offHandItemId, int itemRegistrySize) {
+        return Math.abs(peerX) < MAX_HORIZONTAL_COORDINATE && Math.abs(peerZ) < MAX_HORIZONTAL_COORDINATE
+            && Math.abs(peerY) < MAX_VERTICAL_COORDINATE // false for NaN
             && Float.isFinite(yRot) && Float.isFinite(xRot) && Float.isFinite(yHead)
-            && pose >= 0 && pose < Pose.values().length && main >= 0 && main < items && off >= 0 && off < items;
+            && pose >= 0 && pose < Pose.values().length
+            && mainHandItemId >= 0 && mainHandItemId < itemRegistrySize && offHandItemId >= 0 && offHandItemId < itemRegistrySize;
     }
 
     /** Peer input: anything non-finite, off-world or out of registry range drops the packet. */
@@ -172,52 +221,60 @@ final class Session {
         int worldKey = buffer.getInt();
         double peerX = buffer.getDouble(), peerY = buffer.getDouble(), peerZ = buffer.getDouble();
         float yRot = buffer.getFloat(), xRot = buffer.getFloat(), yHead = buffer.getFloat();
-        int pose = buffer.get(), flags = buffer.get(), main = buffer.getInt(), off = buffer.getInt();
+        int pose = buffer.get(), flags = buffer.get(), mainHandItemId = buffer.getInt(), offHandItemId = buffer.getInt();
         Pose[] poses = Pose.values();
-        if (!sane(peerX, peerY, peerZ, yRot, xRot, yHead, pose, main, off, BuiltInRegistries.ITEM.size())) return;
-        Vec3 at = new Vec3(peerX, peerY, peerZ);
-        Minecraft.getInstance().execute(() -> ghost = (flags & 1) != 0 && worldKey == GhostLayer.keyHash()
-            ? PeerGhost.update(ghost, name, at, yRot, Math.clamp(xRot, -90f, 90f), yHead, poses[pose], (flags & 2) != 0,
-                new ItemStack(BuiltInRegistries.ITEM.byId(main)), new ItemStack(BuiltInRegistries.ITEM.byId(off)))
+        if (!sane(peerX, peerY, peerZ, yRot, xRot, yHead, pose, mainHandItemId, offHandItemId, BuiltInRegistries.ITEM.size())) return;
+        Vec3 peerPosition = new Vec3(peerX, peerY, peerZ);
+        Minecraft.getInstance().execute(() -> ghost = (flags & FLAG_GHOST_MODE) != 0 && worldKey == GhostLayer.keyHash()
+            ? PeerGhost.update(ghost, name, peerPosition, yRot, Math.clamp(xRot, -90f, 90f), yHead, poses[pose], (flags & FLAG_SHIFT_KEY) != 0,
+                new ItemStack(BuiltInRegistries.ITEM.byId(mainHandItemId)), new ItemStack(BuiltInRegistries.ITEM.byId(offHandItemId)))
             : PeerGhost.remove(ghost));
     }
 
-    private static void apply(int worldKey, long[] pos, int[] id) {
+    private static void apply(int worldKey, long[] packedPositions, int[] blockStateIds) {
         // ponytail: edits for another dimension are dropped (and acked); re-link to resync
         if (worldKey != GhostLayer.keyHash()) return;
-        BlockState[] states = new BlockState[pos.length];
-        for (int index = 0; index < pos.length; index++) states[index] = id[index] < 0 ? null : Block.BLOCK_STATE_REGISTRY.byId(id[index]);
-        GhostLayer.remote(pos, states);
+        BlockState[] states = new BlockState[packedPositions.length];
+        for (int index = 0; index < packedPositions.length; index++)
+            states[index] = blockStateIds[index] < 0 ? null : Block.BLOCK_STATE_REGISTRY.byId(blockStateIds[index]);
+        GhostLayer.remote(packedPositions, states);
     }
 
     /** Fill the send window from the queue and resend anything unacked for too long. */
     private synchronized void pump(long now) throws IOException {
-        while (inflight.size() < WINDOW && qHead < queuedPositions.size()) {
-            int worldKey = queuedWorldKeys.getInt(qHead);
+        while (inflight.size() < SEND_WINDOW_PACKETS && queueHead < queuedPositions.size()) {
+            int worldKey = queuedWorldKeys.getInt(queueHead);
             int count = 1;
-            while (count < PER_MSG && qHead + count < queuedPositions.size() && queuedWorldKeys.getInt(qHead + count) == worldKey) count++;
-            ByteBuffer buffer = header('D', 10 + count * 12).putInt(nextSeq).putInt(worldKey).putShort((short) count);
-            for (int index = 0; index < count; index++) { buffer.putLong(queuedPositions.getLong(qHead + index)); buffer.putInt(queuedIds.getInt(qHead + index)); }
-            qHead += count;
-            Msg message = new Msg();
-            message.data = buffer.array();
-            message.sentAt = System.nanoTime() - 1_000_000_000L; // due now
-            inflight.put(nextSeq++, message);
+            while (count < MAX_EDITS_PER_PACKET && queueHead + count < queuedPositions.size()
+                && queuedWorldKeys.getInt(queueHead + count) == worldKey) count++;
+            ByteBuffer buffer = header(TYPE_EDITS, EDITS_BODY_FIXED_SIZE + count * EDIT_SIZE)
+                .putInt(nextSequence).putInt(worldKey).putShort((short) count);
+            for (int index = 0; index < count; index++) {
+                buffer.putLong(queuedPositions.getLong(queueHead + index));
+                buffer.putInt(queuedIds.getInt(queueHead + index));
+            }
+            queueHead += count;
+            inflight.put(nextSequence++, new InflightPacket(buffer.array(), System.nanoTime() - DUE_IMMEDIATELY_OFFSET_NANOS));
         }
-        if (qHead == queuedPositions.size()) { queuedPositions.clear(); queuedIds.clear(); queuedWorldKeys.clear(); qHead = 0; }
-        for (Msg message : inflight.values())
-            if (now - message.sentAt > RESEND_MS * 1_000_000L) {
-                message.sentAt = now;
-                sock.send(new DatagramPacket(message.data, message.data.length, peer));
+        if (queueHead == queuedPositions.size()) {
+            queuedPositions.clear();
+            queuedIds.clear();
+            queuedWorldKeys.clear();
+            queueHead = 0;
+        }
+        for (InflightPacket packet : inflight.values())
+            if (now - packet.sentAtNanos > RESEND_AFTER_NANOS) {
+                packet.sentAtNanos = now;
+                socket.send(new DatagramPacket(packet.data, packet.data.length, peer));
             }
     }
 
     private ByteBuffer header(char type, int body) {
-        return ByteBuffer.allocate(9 + body).putInt(MAGIC).putInt(token).put((byte) type);
+        return ByteBuffer.allocate(HEADER_SIZE + body).putInt(MAGIC).putInt(token).put((byte) type);
     }
 
-    private void sendPing(char type, long time) throws IOException {
-        ByteBuffer buffer = header(type, 8).putLong(time);
-        sock.send(new DatagramPacket(buffer.array(), buffer.capacity(), peer));
+    private void sendPing(char type, long timeNanos) throws IOException {
+        ByteBuffer buffer = header(type, Long.BYTES).putLong(timeNanos);
+        socket.send(new DatagramPacket(buffer.array(), buffer.capacity(), peer));
     }
 }
