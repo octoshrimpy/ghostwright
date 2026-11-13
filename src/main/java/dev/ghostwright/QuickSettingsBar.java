@@ -72,14 +72,21 @@ public final class QuickSettingsBar {
         return tr(enabled ? "on" : "off");
     }
 
+    /** The bar is wanted while ghost blocks are visible and the quick-settings key is down. */
+    public static boolean wanted() {
+        boolean ghostBlocksVisible = GhostMode.active() || Config.INSTANCE.showGhostBlocks;
+        return ghostBlocksVisible && InputConstants.isKeyDown(KeyMappingHelper.getBoundKeyOf(Ghostwright.quickSettings).getValue());
+    }
+
+    /** Old name, kept only because ContextMenuManagerMixin (not mine to edit) still calls it; the merge switches it to wanted(). */
     public static boolean keyHeld() {
-        return InputConstants.isKeyDown(KeyMappingHelper.getBoundKeyOf(Ghostwright.quickSettings).getValue());
+        return wanted();
     }
 
     /** Frees the cursor on the press edge and grabs it on the release edge; never per tick, which would make the screen blink. */
     static void tick(Minecraft mc) {
         boolean inWorld = mc.player != null && mc.level != null && mc.gui.screen() == null;
-        boolean held = inWorld && keyHeld();
+        boolean held = inWorld && wanted();
         if (held && !active && mc.mouseHandler.isMouseGrabbed()) {
             active = true;
             mc.mouseHandler.releaseMouse();
