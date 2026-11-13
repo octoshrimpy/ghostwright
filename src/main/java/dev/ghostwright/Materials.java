@@ -26,7 +26,22 @@ final class Materials {
 
     static KeyMapping key;
     private static List<Row> rows = List.of();
-    private static int timer;
+    private static int ticksUntilRescan;
+
+    private static final int RESCAN_INTERVAL_TICKS = 10;
+    private static final int HUD_LEFT = 6;
+    private static final int HUD_TOP = 20;
+    private static final int HUD_BOTTOM_MARGIN = 40;
+    private static final int ROW_SPACING = 9;
+    private static final int BACKGROUND_PADDING = 3;
+    private static final int ICON_COLUMN_WIDTH = 20;
+    /** Background extends this far past the widest label: the icon column minus the left padding, plus a margin. */
+    private static final int BACKGROUND_RIGHT_EXTRA = 26;
+    private static final int TEXT_DROP = 4;
+    private static final int COLOR_BACKGROUND = 0xA0000000;
+    private static final int COLOR_ENOUGH = 0xFF55FF55;
+    private static final int COLOR_MISSING = 0xFFFF5555;
+    private static final int COLOR_MORE = 0xFFAAAAAA;
 
     /** Items for ghost states that differ from the real block; air and item-less blocks are skipped. */
     static Object2IntMap<Item> needed(Iterable<? extends Long2ObjectMap<BlockState>> sections, LongFunction<BlockState> real) {
@@ -60,14 +75,16 @@ final class Materials {
     }
 
     static void tick(Minecraft mc) {
-        if (mc.level == null || mc.player == null || !key.isDown() || !(GhostMode.active() || Config.INSTANCE.showGhostBlocks)) {
+        boolean ghostBlocksVisible = GhostMode.active() || Config.INSTANCE.showGhostBlocks;
+        boolean shouldShow = mc.level != null && mc.player != null && key.isDown() && ghostBlocksVisible;
+        if (!shouldShow) {
             rows = List.of();
-            timer = 0;
+            ticksUntilRescan = 0;
             return;
         }
-        if (timer-- > 0) return;
-        timer = 10;
-        // ponytail: rescans the whole layer every 10 ticks while the key is held; cache per layer change if huge layers stutter
+        if (ticksUntilRescan-- > 0) return;
+        ticksUntilRescan = RESCAN_INTERVAL_TICKS;
+        // ponytail: rescans the whole layer every RESCAN_INTERVAL_TICKS ticks while the key is held; cache per layer change if huge layers stutter
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         rows = rows(needed(GhostLayer.bySection.values(), packed -> GhostLayer.realState(mc.level, cursor.set(packed), packed)),
             GhostMode.realInventory(mc.player));
@@ -76,18 +93,23 @@ final class Materials {
     private static void draw(GuiGraphicsExtractor graphics) {
         if (rows.isEmpty()) return;
         Font font = Minecraft.getInstance().font;
-        int rowHeight = font.lineHeight + 9, maxRows = Math.max(1, (graphics.guiHeight() - 40) / rowHeight - 1);
+        int rowHeight = font.lineHeight + ROW_SPACING;
+        int maxRows = Math.max(1, (graphics.guiHeight() - HUD_BOTTOM_MARGIN) / rowHeight - 1);
         int shown = rows.size() > maxRows ? maxRows - 1 : rows.size();
         int width = 0;
         for (int index = 0; index < shown; index++) width = Math.max(width, font.width(label(rows.get(index))));
-        int hudX = 6, hudY = 20;
-        graphics.fill(hudX - 3, hudY - 3, hudX + width + 26, hudY + (shown + (shown < rows.size() ? 1 : 0)) * rowHeight, 0xA0000000);
-        for (int index = 0; index < shown; index++, hudY += rowHeight) {
+        boolean hasMoreRow = shown < rows.size();
+        int rowY = HUD_TOP;
+        graphics.fill(HUD_LEFT - BACKGROUND_PADDING, HUD_TOP - BACKGROUND_PADDING, HUD_LEFT + width + BACKGROUND_RIGHT_EXTRA,
+            HUD_TOP + (shown + (hasMoreRow ? 1 : 0)) * rowHeight, COLOR_BACKGROUND);
+        for (int index = 0; index < shown; index++, rowY += rowHeight) {
             Row row = rows.get(index);
-            graphics.item(row.item.getDefaultInstance(), hudX, hudY);
-            graphics.text(font, label(row), hudX + 20, hudY + 4, row.have >= row.need ? 0xFF55FF55 : 0xFFFF5555);
+            graphics.item(row.item.getDefaultInstance(), HUD_LEFT, rowY);
+            graphics.text(font, label(row), HUD_LEFT + ICON_COLUMN_WIDTH, rowY + TEXT_DROP, row.have >= row.need ? COLOR_ENOUGH : COLOR_MISSING);
         }
-        if (shown < rows.size()) graphics.text(font, Component.translatable("ghostwright.materials.more", rows.size() - shown), hudX + 20, hudY + 4, 0xFFAAAAAA);
+        if (hasMoreRow)
+            graphics.text(font, Component.translatable("ghostwright.materials.more", rows.size() - shown),
+                HUD_LEFT + ICON_COLUMN_WIDTH, rowY + TEXT_DROP, COLOR_MORE);
     }
 
     private static Component label(Row row) {

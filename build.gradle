@@ -39,44 +39,32 @@ sourceSets {
     }
 }
 
-tasks.register('checkGhostModeGuard', JavaExec) {
-    dependsOn smokeClasses
-    classpath = sourceSets.smoke.runtimeClasspath
-    mainClass = 'dev.ghostwright.GhostModeGuardSmoke'
-    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
-}
+def smokeTasks = [
+    checkGhostModeGuard: 'GhostModeGuardSmoke',
+    checkGhostOperations: 'GhostOperationsSmoke',
+    checkGhostSelection: 'GhostSelectionSmoke',
+    checkLink: 'LinkSmoke',
+    checkSoftDeps: 'SoftDepsSmoke',
+]
 
-tasks.register('checkGhostOperations', JavaExec) {
-    dependsOn smokeClasses
-    classpath = sourceSets.smoke.runtimeClasspath
-    mainClass = 'dev.ghostwright.GhostOperationsSmoke'
-    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
-}
+// The soft-deps smoke proves the mod loads without its optional mods, so it runs with their jars removed.
+def optionalModJarNames = ['axiom', 'buildprint', 'modmenu']
 
-tasks.register('checkGhostSelection', JavaExec) {
-    dependsOn smokeClasses
-    classpath = sourceSets.smoke.runtimeClasspath
-    mainClass = 'dev.ghostwright.GhostSelectionSmoke'
-    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
-}
-
-tasks.register('checkLink', JavaExec) {
-    dependsOn smokeClasses
-    classpath = sourceSets.smoke.runtimeClasspath
-    mainClass = 'dev.ghostwright.LinkSmoke'
-    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
-}
-
-tasks.register('checkSoftDeps', JavaExec) {
-    dependsOn smokeClasses
-    classpath = sourceSets.smoke.runtimeClasspath.filter { file ->
-        !['axiom', 'buildprint', 'modmenu'].any { file.name.toLowerCase().contains(it) }
+smokeTasks.each { taskName, smokeMainClass ->
+    tasks.register(taskName, JavaExec) {
+        dependsOn smokeClasses
+        classpath = sourceSets.smoke.runtimeClasspath
+        if (taskName == 'checkSoftDeps') {
+            classpath = classpath.filter { file ->
+                !optionalModJarNames.any { file.name.toLowerCase().contains(it) }
+            }
+        }
+        mainClass = "dev.ghostwright.${smokeMainClass}"
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
     }
-    mainClass = 'dev.ghostwright.SoftDepsSmoke'
-    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
 }
 
-check.dependsOn checkGhostSelection, checkGhostModeGuard, checkGhostOperations, checkLink, checkSoftDeps
+check.dependsOn smokeTasks.keySet().collect { tasks.named(it) }
 
 processResources {
     inputs.property 'version', project.version

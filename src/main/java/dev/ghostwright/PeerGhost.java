@@ -1,11 +1,9 @@
 package dev.ghostwright;
 
 import com.mojang.authlib.GameProfile;
-import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.PlayerInfo;
-import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Pose;
@@ -16,17 +14,16 @@ import net.minecraft.world.phys.Vec3;
  * A linked peer's ghost, drawn where they are flying in ghost mode (the server only knows their parked body).
  * Client-only like ParkedBody: negative id, random UUID, not pickable. Moves by the usual remote-player interpolation.
  */
-final class PeerGhost extends RemotePlayer {
+final class PeerGhost extends ClientOnlyPlayer {
     private static int nextId = -0x6758_0000; // ponytail: own range below ParkedBody's, wraps after ~2^31 spawns
-    private final UUID owner;
+    /** Shared-flag bit that makes a player render in the elytra glide tilt. */
+    private static final int FALL_FLYING_FLAG = 7;
+    /** Ticks over which the head turn is smoothed. */
+    private static final int HEAD_LERP_STEPS = 3;
     private Pose wanted = Pose.STANDING;
 
     private PeerGhost(ClientLevel level, GameProfile profile, Vec3 at) {
-        super(level, profile);
-        owner = profile.id();
-        setId(nextId--);
-        setUUID(UUID.randomUUID());
-        setSilent(true);
+        super(level, profile, profile.id(), nextId--);
         snapTo(at.x, at.y, at.z, 0, 0);
         setOldPosAndRot();
     }
@@ -44,7 +41,7 @@ final class PeerGhost extends RemotePlayer {
             mc.level.addEntity(ghost);
         }
         ghost.moveOrInterpolateTo(at, yRot, xRot);
-        ghost.lerpHeadTo(yHead, 3);
+        ghost.lerpHeadTo(yHead, HEAD_LERP_STEPS);
         ghost.wanted = pose;
         ghost.updatePlayerPose(); // also applied here: not every tick path re-derives the pose
         ghost.setShiftKeyDown(shift);
@@ -63,17 +60,7 @@ final class PeerGhost extends RemotePlayer {
     @Override
     protected void updatePlayerPose() {
         setPose(wanted);
-        setSharedFlag(7, wanted == Pose.FALL_FLYING); // elytra tilt reads the flag, not the pose
+        setSharedFlag(FALL_FLYING_FLAG, wanted == Pose.FALL_FLYING); // elytra tilt reads the flag, not the pose
     }
 
-    @Override
-    protected PlayerInfo getPlayerInfo() {
-        var connection = Minecraft.getInstance().getConnection();
-        return connection == null ? null : connection.getPlayerInfo(owner);
-    }
-
-    @Override public boolean isPickable() { return false; }
-    @Override public boolean isPushable() { return false; }
-    @Override public boolean canBeCollidedWith(Entity other) { return false; }
-    @Override public boolean isAttackable() { return false; }
 }

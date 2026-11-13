@@ -44,9 +44,41 @@ public final class GhostMode {
         ServerboundChunkBatchReceivedPacket.class, ServerboundConfigurationAcknowledgedPacket.class,
         ServerboundClientTickEndPacket.class, ServerboundPlayerLoadedPacket.class, ServerboundClientCommandPacket.class);
 
+    /** Vanilla's flying speed before any multiplier. */
+    private static final float BASE_FLY_SPEED = 0.05f;
+    /** The only slots the server accepts a book edit for. */
+    private static final int[] HOTBAR_AND_OFFHAND_SLOTS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 40};
+
+    /** The real abilities, taken on entry and put back on exit. */
+    record SavedAbilities(boolean invulnerable, boolean flying, boolean mayfly, boolean instabuild, boolean mayBuild,
+                          float flySpeed, float walkSpeed) {
+        static SavedAbilities capture(Abilities abilities) {
+            return new SavedAbilities(abilities.invulnerable, abilities.flying, abilities.mayfly, abilities.instabuild,
+                abilities.mayBuild, abilities.getFlyingSpeed(), abilities.getWalkingSpeed());
+        }
+
+        void restore(Abilities abilities) {
+            abilities.invulnerable = invulnerable;
+            abilities.flying = flying;
+            abilities.mayfly = mayfly;
+            abilities.instabuild = instabuild;
+            abilities.mayBuild = mayBuild;
+            abilities.setFlyingSpeed(flySpeed);
+            abilities.setWalkingSpeed(walkSpeed);
+        }
+
+        boolean differsFrom(ClientboundPlayerAbilitiesPacket packet) {
+            return packet.isInvulnerable() != invulnerable
+                || packet.isFlying() != flying
+                || packet.canFly() != mayfly
+                || packet.canInstabuild() != instabuild
+                || packet.getFlyingSpeed() != flySpeed
+                || packet.getWalkingSpeed() != walkSpeed;
+        }
+    }
+
     private static GameType savedMode, savedPrevMode;
-    private static boolean savedInvulnerable, savedFlying, savedMayfly, savedInstabuild, savedMayBuild;
-    private static float savedFlySpeed, savedWalkSpeed;
+    private static SavedAbilities savedAbilities;
     private static ItemStack[] savedInv;
     private static int savedSlot;
     private static ItemStack savedCarried = ItemStack.EMPTY;
@@ -95,7 +127,7 @@ public final class GhostMode {
         ItemStack[] stacks = realInventory(player);
         int held = active ? savedSlot : player.getInventory().getSelectedSlot();
         if (held < stacks.length && stacks[held].is(Items.WRITABLE_BOOK)) return held;
-        for (int slotIndex : new int[] {0, 1, 2, 3, 4, 5, 6, 7, 8, 40})
+        for (int slotIndex : HOTBAR_AND_OFFHAND_SLOTS)
             if (slotIndex < stacks.length && stacks[slotIndex].is(Items.WRITABLE_BOOK)) return slotIndex;
         return -1;
     }
@@ -124,31 +156,24 @@ public final class GhostMode {
         LocalPlayer player = mc.player;
         if (player == null || mc.gameMode == null || mc.level == null || !player.isAlive()) return;
         if (GhostOperations.AXIOM && !AxiomBridge.historyAvailable()) {
-            player.sendSystemMessage(Component.translatable("ghostwright.refused"));
+            refuse(player);
             return;
         }
         active = true; // firewall up before anything else changes
         if (GhostOperations.AXIOM && !AxiomBridge.stashHistory()) {
             active = false;
-            player.sendSystemMessage(Component.translatable("ghostwright.refused"));
+            refuse(player);
             return;
         }
-        Inventory inventory = player.getInventory();
-        savedInv = new ItemStack[inventory.getContainerSize()];
-        for (int slotIndex = 0; slotIndex < savedInv.length; slotIndex++) savedInv[slotIndex] = inventory.getItem(slotIndex).copy();
-        savedSlot = inventory.getSelectedSlot();
         ItemStack held = player.getMainHandItem().copy();
-        savedCarried = player.containerMenu.getCarried().copy();
+        saveRealInventory(player);
         capture(mc, player);
         Entity seat = player.getVehicle();
         if (Config.INSTANCE.showParkedBody) body = ParkedBody.spawn(mc.level, player, player); // before the swap: real gear
         unseat(player);
         if (body != null && seat != null) body.startRiding(seat, true, false); // body keeps the seat
         GhostInventory.applyTo(mc, player);
-        // ponytail: overwrites whatever the persisted ghost hotbar had in the selected slot; pick a free slot if that bites
-        // A Ghostwright book comes along so its blocks preview while flying; a plain book and quill becomes the selection wand.
-        if (GhostBook.valid(held)) inventory.setItem(inventory.getSelectedSlot(), held);
-        else if (held.is(Items.WRITABLE_BOOK) && !player.getMainHandItem().is(Items.WRITABLE_BOOK)) inventory.setItem(inventory.getSelectedSlot(), new ItemStack(Items.WRITABLE_BOOK));
+        carryHeldItemIntoGhostInventory(player, held);
         applyCreative(mc, player);
         AxiomBridge.grant();
         GhostLayer.ensureLoaded(mc);
@@ -156,13 +181,31 @@ public final class GhostMode {
         player.sendOverlayMessage(Component.translatable("ghostwright.on"));
     }
 
+    private static void refuse(LocalPlayer player) {
+        player.sendSystemMessage(Component.translatable("ghostwright.refused"));
+    }
+
+    private static void saveRealInventory(LocalPlayer player) {
+        Inventory inventory = player.getInventory();
+        savedInv = new ItemStack[inventory.getContainerSize()];
+        for (int slotIndex = 0; slotIndex < savedInv.length; slotIndex++) savedInv[slotIndex] = inventory.getItem(slotIndex).copy();
+        savedSlot = inventory.getSelectedSlot();
+        savedCarried = player.containerMenu.getCarried().copy();
+    }
+
+    // ponytail: overwrites whatever the persisted ghost hotbar had in the selected slot; pick a free slot if that bites
+    /** A Ghostwright book comes along so its blocks preview while flying; a plain book and quill becomes the selection wand. */
+    private static void carryHeldItemIntoGhostInventory(LocalPlayer player, ItemStack held) {
+        Inventory inventory = player.getInventory();
+        if (GhostBook.valid(held)) inventory.setItem(inventory.getSelectedSlot(), held);
+        else if (held.is(Items.WRITABLE_BOOK) && !player.getMainHandItem().is(Items.WRITABLE_BOOK)) inventory.setItem(inventory.getSelectedSlot(), new ItemStack(Items.WRITABLE_BOOK));
+    }
+
     /** The real (server-agreed) mode, abilities, position and dimension to come back to. */
     private static void capture(Minecraft mc, LocalPlayer player) {
         savedMode = mc.gameMode.getPlayerMode();
         savedPrevMode = mc.gameMode.getPreviousPlayerMode();
-        Abilities abilities = player.getAbilities();
-        savedInvulnerable = abilities.invulnerable; savedFlying = abilities.flying; savedMayfly = abilities.mayfly; savedInstabuild = abilities.instabuild; savedMayBuild = abilities.mayBuild;
-        savedFlySpeed = abilities.getFlyingSpeed(); savedWalkSpeed = abilities.getWalkingSpeed();
+        savedAbilities = SavedAbilities.capture(player.getAbilities());
         savedPos = player.position();
         savedYRot = player.getYRot(); savedXRot = player.getXRot();
         savedDim = mc.level.dimension();
@@ -172,7 +215,7 @@ public final class GhostMode {
         mc.gameMode.setLocalMode(GameType.CREATIVE, savedMode);
         Abilities abilities = player.getAbilities();
         abilities.mayfly = true; abilities.instabuild = true; abilities.invulnerable = true; abilities.mayBuild = true;
-        abilities.setFlyingSpeed(0.05f * Config.INSTANCE.flySpeedMultiplier);
+        abilities.setFlyingSpeed(BASE_FLY_SPEED * Config.INSTANCE.flySpeedMultiplier);
     }
 
     /** Leave ghost mode, restoring the real local state. */
@@ -182,7 +225,7 @@ public final class GhostMode {
         AxiomBridge.closeEditor(); // still firewalled: its game-mode/slot packets die here
         LocalPlayer player = mc.player;
         if (player != null) {
-            GhostInventory.captureFrom(mc, player);
+            GhostInventory.captureFrom(player);
             Inventory inventory = player.getInventory();
             for (int slotIndex = 0; slotIndex < inventory.getContainerSize(); slotIndex++)
                 inventory.setItem(slotIndex, slotIndex < savedInv.length ? savedInv[slotIndex] : ItemStack.EMPTY);
@@ -194,9 +237,7 @@ public final class GhostMode {
         else GhostLayer.dropStash();
         if (player != null && mc.gameMode != null) {
             mc.gameMode.setLocalMode(savedMode, savedPrevMode);
-            Abilities abilities = player.getAbilities();
-            abilities.invulnerable = savedInvulnerable; abilities.flying = savedFlying; abilities.mayfly = savedMayfly; abilities.instabuild = savedInstabuild; abilities.mayBuild = savedMayBuild;
-            abilities.setFlyingSpeed(savedFlySpeed); abilities.setWalkingSpeed(savedWalkSpeed);
+            savedAbilities.restore(player.getAbilities());
             if (Config.INSTANCE.restorePosition) {
                 player.snapTo(savedPos.x, savedPos.y, savedPos.z, savedYRot, savedXRot);
                 player.setDeltaMovement(Vec3.ZERO);
@@ -208,12 +249,7 @@ public final class GhostMode {
             if (vehicle != null && !vehicle.isRemoved() && vehicle.level() == player.level()) player.startRiding(vehicle, true, false);
             player.sendOverlayMessage(Component.translatable(messageKey, args));
         }
-        AxiomBridge.restoreHistory();
-        AxiomBridge.revoke();
-        LocalHistory.clear();
-        vehicle = null;
-        savedInv = null;
-        savedCarried = ItemStack.EMPTY;
+        clearSessionState();
         active = false; // firewall down last
         replayDeferred(mc);
     }
@@ -247,21 +283,26 @@ public final class GhostMode {
         body = null;
     }
 
-    /** Disconnect: nothing to restore on a dead connection, just drop state. */
-    static void drop() {
-        if (!active) return;
-        Minecraft mc = Minecraft.getInstance();
-        GhostSelection.clear();
-        AxiomBridge.closeEditor();
-        if (mc.player != null) GhostInventory.captureFrom(mc, mc.player);
-        removeBody();
-        GhostLayer.dropStash();
+    /** What both a normal exit and a dropped connection must reset. */
+    private static void clearSessionState() {
         AxiomBridge.restoreHistory();
         AxiomBridge.revoke();
         LocalHistory.clear();
         vehicle = null;
         savedInv = null;
         savedCarried = ItemStack.EMPTY;
+    }
+
+    /** Disconnect: nothing to restore on a dead connection, just drop state. */
+    static void drop() {
+        if (!active) return;
+        Minecraft mc = Minecraft.getInstance();
+        GhostSelection.clear();
+        AxiomBridge.closeEditor();
+        if (mc.player != null) GhostInventory.captureFrom(mc.player);
+        removeBody();
+        GhostLayer.dropStash();
+        clearSessionState();
         deferred.clear();
         heldInventory.clear();
         active = false;
@@ -279,6 +320,7 @@ public final class GhostMode {
             return false;
         }
         if (deferrable == null) return false;
+        // Re-putting a key keeps its old position, so drop it first: replay order is then by each type's latest arrival.
         deferred.remove(deferrable.getClass());
         deferred.put(deferrable.getClass(), deferrable);
         return true;
@@ -287,13 +329,7 @@ public final class GhostMode {
     /** Apply authoritative ability packets only after comparing them with the saved real state. */
     public static boolean serverAbilities(ClientboundPlayerAbilitiesPacket packet) {
         if (!active) return false;
-        boolean changed = packet.isInvulnerable() != savedInvulnerable
-            || packet.isFlying() != savedFlying
-            || packet.canFly() != savedMayfly
-            || packet.canInstabuild() != savedInstabuild
-            || packet.getFlyingSpeed() != savedFlySpeed
-            || packet.getWalkingSpeed() != savedWalkSpeed;
-        return serverEvent(changed && Config.INSTANCE.exitOnGameModeChange,
+        return serverEvent(savedAbilities.differsFrom(packet) && Config.INSTANCE.exitOnGameModeChange,
             "server changed abilities", packet);
     }
 
@@ -308,7 +344,7 @@ public final class GhostMode {
     /** Respawn packet, before vanilla replaces the player: keep the ghost inventory it holds. */
     public static void respawning() {
         Minecraft mc = Minecraft.getInstance();
-        if (active && mc.player != null) GhostInventory.captureFrom(mc, mc.player);
+        if (active && mc.player != null) GhostInventory.captureFrom(mc.player);
     }
 
     /**

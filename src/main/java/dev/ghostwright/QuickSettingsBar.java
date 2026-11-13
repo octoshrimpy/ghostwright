@@ -28,14 +28,31 @@ public final class QuickSettingsBar {
     private static final int COLOR_HOVER = 0xC0505070;
     private static final int COLOR_TEXT = 0xFFFFFFFF;
     private static final int COLOR_TEXT_DISABLED = 0xFF808080;
+    /** Vanilla draws button text one pixel low of true centre. */
+    private static final int TEXT_BASELINE_NUDGE = 1;
 
-    private record Button(int x, int y, int width, Component label, Component tooltip, boolean enabled, Runnable action) {
+    private static final int TOOLTIP_MAX_WIDTH = 200;
+    private static final int TOOLTIP_SCREEN_MARGIN = 4;
+    private static final int TOOLTIP_CURSOR_OFFSET_X = 8;
+    private static final int TOOLTIP_CURSOR_OFFSET_Y = 12;
+    private static final int TOOLTIP_BORDER = 3;
+    private static final int COLOR_TOOLTIP_BACKGROUND = 0xF0100010;
+
+    /** A label draws like a button but takes no clicks and keeps normal text color. */
+    private enum Kind { CLICKABLE, DISABLED, LABEL }
+
+    /** {@code changesConfig} marks actions that edit a config value, so only those trigger a save. */
+    private record Spec(Component label, int width, Component tooltip, Kind kind, boolean changesConfig, Runnable action) {}
+
+    private record Button(Spec spec, int x, int y) {
+        boolean clickable() {
+            return spec.kind == Kind.CLICKABLE;
+        }
+
         boolean contains(double mouseX, double mouseY) {
-            return mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + BUTTON_HEIGHT;
+            return mouseX >= x && mouseX < x + spec.width && mouseY >= y && mouseY < y + BUTTON_HEIGHT;
         }
     }
-
-    private record Spec(Component label, int width, Component tooltip, boolean enabled, Runnable action) {}
 
     private static boolean active;
 
@@ -55,10 +72,10 @@ public final class QuickSettingsBar {
         return tr(enabled ? "on" : "off");
     }
 
-    /** The key is held while ghost blocks are on screen; otherwise the key stays free for Axiom and others. */
+    /** The bar is wanted while ghost blocks are visible and the quick-settings key is down. */
     public static boolean wanted() {
-        boolean ghostsShown = GhostMode.active() || Config.INSTANCE.showGhostBlocks;
-        return ghostsShown && InputConstants.isKeyDown(KeyMappingHelper.getBoundKeyOf(Ghostwright.quickSettings).getValue());
+        boolean ghostBlocksVisible = GhostMode.active() || Config.INSTANCE.showGhostBlocks;
+        return ghostBlocksVisible && InputConstants.isKeyDown(KeyMappingHelper.getBoundKeyOf(Ghostwright.quickSettings).getValue());
     }
 
     /** Frees the cursor on the press edge and grabs it on the release edge; never per tick, which would make the screen blink. */
@@ -77,16 +94,19 @@ public final class QuickSettingsBar {
     public static void click() {
         Minecraft mc = Minecraft.getInstance();
         Button hovered = hoveredButton(mc, layout(mc));
-        if (hovered != null && hovered.enabled) {
-            hovered.action.run();
-            Config.save();
-        }
+        if (hovered == null || !hovered.clickable()) return;
+        hovered.spec.action.run();
+        if (hovered.spec.changesConfig) Config.save();
+    }
+
+    /** Mouse position in GUI-scaled pixels, the space the buttons are laid out in. */
+    private static double[] scaledMouse(Minecraft mc) {
+        return new double[] {mc.mouseHandler.getScaledXPos(mc.getWindow()), mc.mouseHandler.getScaledYPos(mc.getWindow())};
     }
 
     private static Button hoveredButton(Minecraft mc, List<Button> buttons) {
-        double mouseX = mc.mouseHandler.getScaledXPos(mc.getWindow());
-        double mouseY = mc.mouseHandler.getScaledYPos(mc.getWindow());
-        for (Button button : buttons) if (button.contains(mouseX, mouseY)) return button;
+        double[] mouse = scaledMouse(mc);
+        for (Button button : buttons) if (button.contains(mouse[0], mouse[1])) return button;
         return null;
     }
 
@@ -97,28 +117,30 @@ public final class QuickSettingsBar {
         List<Button> buttons = layout(mc);
         Button hovered = hoveredButton(mc, buttons);
         for (Button button : buttons) {
-            boolean highlighted = button == hovered && button.enabled;
-            graphics.fill(button.x, button.y, button.x + button.width, button.y + BUTTON_HEIGHT, highlighted ? COLOR_HOVER : COLOR_BUTTON);
-            int textX = button.x + (button.width - font.width(button.label)) / 2;
-            graphics.text(font, button.label, textX, button.y + (BUTTON_HEIGHT - font.lineHeight) / 2 + 1,
-                button.enabled ? COLOR_TEXT : COLOR_TEXT_DISABLED);
+            Spec spec = button.spec;
+            boolean highlighted = button == hovered && button.clickable();
+            graphics.fill(button.x, button.y, button.x + spec.width, button.y + BUTTON_HEIGHT, highlighted ? COLOR_HOVER : COLOR_BUTTON);
+            int textX = button.x + (spec.width - font.width(spec.label)) / 2;
+            int textY = button.y + (BUTTON_HEIGHT - font.lineHeight) / 2 + TEXT_BASELINE_NUDGE;
+            graphics.text(font, spec.label, textX, textY, spec.kind == Kind.DISABLED ? COLOR_TEXT_DISABLED : COLOR_TEXT);
         }
         if (hovered != null) {
-            int mouseX = (int)mc.mouseHandler.getScaledXPos(mc.getWindow());
-            int mouseY = (int)mc.mouseHandler.getScaledYPos(mc.getWindow());
-            drawTooltip(graphics, font, hovered.tooltip, mouseX, mouseY);
+            double[] mouse = scaledMouse(mc);
+            drawTooltip(graphics, font, hovered.spec.tooltip, (int) mouse[0], (int) mouse[1]);
         }
     }
 
     private static void drawTooltip(GuiGraphicsExtractor graphics, Font font, Component text, int mouseX, int mouseY) {
-        int maxWidth = Math.min(graphics.guiWidth() / 2, 200);
+        int maxWidth = Math.min(graphics.guiWidth() / 2, TOOLTIP_MAX_WIDTH);
         var lines = font.split(text, maxWidth);
         int width = 0;
         for (var line : lines) width = Math.max(width, font.width(line));
         int height = lines.size() * font.lineHeight;
-        int left = Math.max(4, Math.min(mouseX + 8, graphics.guiWidth() - width - 8));
-        int top = Math.max(4, mouseY - height - 12);
-        graphics.fill(left - 3, top - 3, left + width + 3, top + height + 3, 0xF0100010);
+        int left = Math.max(TOOLTIP_SCREEN_MARGIN,
+            Math.min(mouseX + TOOLTIP_CURSOR_OFFSET_X, graphics.guiWidth() - width - TOOLTIP_CURSOR_OFFSET_X));
+        int top = Math.max(TOOLTIP_SCREEN_MARGIN, mouseY - height - TOOLTIP_CURSOR_OFFSET_Y);
+        graphics.fill(left - TOOLTIP_BORDER, top - TOOLTIP_BORDER, left + width + TOOLTIP_BORDER, top + height + TOOLTIP_BORDER,
+            COLOR_TOOLTIP_BACKGROUND);
         for (int index = 0; index < lines.size(); index++)
             graphics.text(font, lines.get(index), left, top + index * font.lineHeight, COLOR_TEXT);
     }
@@ -136,21 +158,23 @@ public final class QuickSettingsBar {
         int slotLabelWidth = Math.max(font.width(tr("slot", GhostLayer.MAX_SLOT)), font.width(tr("slot", slot))) + PADDING;
 
         List<Spec> settings = List.of(
-            labeled(font, tr("easy_break", onOff(config.easyBreak)), "easy_break.desc", true, () -> config.easyBreak = !config.easyBreak),
-            labeled(font, tr("easy_place", onOff(config.easyPlace)), "easy_place.desc", true, () -> config.easyPlace = !config.easyPlace),
-            labeled(font, tr("view", config.showAllSlots ? tr("all_slots") : tr("slot_name", slot)), "view.desc", true,
+            toggle(font, tr("easy_break", onOff(config.easyBreak)), "easy_break.desc", () -> config.easyBreak = !config.easyBreak),
+            toggle(font, tr("easy_place", onOff(config.easyPlace)), "easy_place.desc", () -> config.easyPlace = !config.easyPlace),
+            toggle(font, tr("view", config.showAllSlots ? tr("all_slots") : tr("slot_name", slot)), "view.desc",
                 () -> config.showAllSlots = !config.showAllSlots));
+        Kind slotArrowKind = linked ? Kind.DISABLED : Kind.CLICKABLE;
         List<Spec> slots = List.of(
-            new Spec(Component.literal("<"), arrowWidth, tr(linked ? "slot_linked" : "slot_previous"), !linked, () -> switchSlot(mc, -1)),
-            new Spec(tr("slot", slot), slotLabelWidth, tr("slot_label"), false, () -> {}),
-            new Spec(Component.literal(">"), arrowWidth, tr(linked ? "slot_linked" : "slot_next"), !linked, () -> switchSlot(mc, 1)));
+            new Spec(Component.literal("<"), arrowWidth, tr(linked ? "slot_linked" : "slot_previous"), slotArrowKind, false, () -> stepSlot(mc, -1)),
+            new Spec(tr("slot", slot), slotLabelWidth, tr("slot_label"), Kind.LABEL, false, () -> {}),
+            new Spec(Component.literal(">"), arrowWidth, tr(linked ? "slot_linked" : "slot_next"), slotArrowKind, false, () -> stepSlot(mc, 1)));
         Component layerLabel = LayerView.enabled()
             ? tr("layer_on", LayerView.currentY(), LayerView.position(), LayerView.levelCount())
             : tr("layer_off");
+        Kind layerStepKind = LayerView.enabled() ? Kind.CLICKABLE : Kind.DISABLED;
         List<Spec> layers = List.of(
-            labeled(font, layerLabel, "layer.desc", true, LayerView::toggle),
-            new Spec(Component.literal("<"), arrowWidth, tr("layer_down"), LayerView.enabled(), () -> LayerView.step(-1)),
-            new Spec(Component.literal(">"), arrowWidth, tr("layer_up"), LayerView.enabled(), () -> LayerView.step(1)));
+            new Spec(layerLabel, font.width(layerLabel) + PADDING, tr("layer.desc"), Kind.CLICKABLE, false, LayerView::toggle),
+            new Spec(Component.literal("<"), arrowWidth, tr("layer_down"), layerStepKind, false, () -> LayerView.step(-1)),
+            new Spec(Component.literal(">"), arrowWidth, tr("layer_up"), layerStepKind, false, () -> LayerView.step(1)));
 
         List<Button> buttons = new ArrayList<>();
         int rowTop = guiHeight - ABOVE_HOTBAR;
@@ -159,11 +183,13 @@ public final class QuickSettingsBar {
         return buttons;
     }
 
-    private static Spec labeled(Font font, Component label, String tooltipKey, boolean enabled, Runnable action) {
-        return new Spec(label, font.width(label) + PADDING, tr(tooltipKey), enabled, action);
+    /** A button that flips one config value; add a setting to the bar with one call to this. */
+    private static Spec toggle(Font font, Component label, String tooltipKey, Runnable flip) {
+        return new Spec(label, font.width(label) + PADDING, tr(tooltipKey), Kind.CLICKABLE, true, flip);
     }
 
-    private static void switchSlot(Minecraft mc, int direction) {
+    /** Moves the active slot one step, wrapping past either end. */
+    static void stepSlot(Minecraft mc, int direction) {
         GhostLayer.switchSlot(mc, (GhostLayer.slot() - 1 + direction + GhostLayer.MAX_SLOT) % GhostLayer.MAX_SLOT + 1);
     }
 
@@ -171,14 +197,14 @@ public final class QuickSettingsBar {
     private static void addRow(List<Button> into, int guiWidth, int top, List<List<Spec>> groups) {
         int rowWidth = GROUP_GAP * (groups.size() - 1);
         for (List<Spec> group : groups) {
-            for (Spec spec : group) rowWidth += spec.width;
+            for (Spec spec : group) rowWidth += spec.width();
             rowWidth += SPACING * (group.size() - 1);
         }
         int nextX = (guiWidth - rowWidth) / 2;
         for (List<Spec> group : groups) {
             for (Spec spec : group) {
-                into.add(new Button(nextX, top, spec.width, spec.label, spec.tooltip, spec.enabled, spec.action));
-                nextX += spec.width + SPACING;
+                into.add(new Button(spec, nextX, top));
+                nextX += spec.width() + SPACING;
             }
             nextX += GROUP_GAP - SPACING;
         }
