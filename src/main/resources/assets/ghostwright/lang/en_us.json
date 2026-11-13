@@ -132,6 +132,8 @@
   "ghostwright.quick.slot_previous": "Previous slot",
   "ghostwright.quick.slot_next": "Next slot",
   "ghostwright.quick.slot_linked": "Slots can't be switched while linked.",
+  "ghostwright.quick.opacity": "Ghost opacity: %s%%",
+  "ghostwright.quick.opacity.desc": "How solid ghost blocks look. Click or drag along the bar.",
   "ghostwright.quick.layer_off": "Layers: All",
   "ghostwright.quick.layer_on": "Layer Y=%s (%s/%s)",
   "ghostwright.quick.layer.desc": "Show, place and break only one Y level of the ghost at a time. Turning it on starts at the lowest level that has ghost cells.",

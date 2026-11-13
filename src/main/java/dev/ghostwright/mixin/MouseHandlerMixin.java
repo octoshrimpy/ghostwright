@@ -16,7 +16,10 @@ abstract class MouseHandlerMixin {
     @Inject(method = "onButton", at = @At("HEAD"), cancellable = true)
     private void ghostwright$quickSettingsClick(long window, MouseButtonInfo buttonInfo, int action, CallbackInfo ci) {
         if (!QuickSettingsBar.active()) return;
-        if (action == InputConstants.PRESS && buttonInfo.button() == InputConstants.MOUSE_BUTTON_LEFT) QuickSettingsBar.click();
+        if (buttonInfo.button() == InputConstants.MOUSE_BUTTON_LEFT) {
+            if (action == InputConstants.PRESS) QuickSettingsBar.click();
+            else if (action == InputConstants.RELEASE) QuickSettingsBar.release();
+        }
         ci.cancel();
     }
 }
