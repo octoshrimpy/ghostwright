@@ -57,6 +57,7 @@ import net.minecraft.world.phys.Vec3;
 public final class GhostEntities {
     private static final double RENDER_DISTANCE_MARGIN = 14;
     private static final float FULL_PARTIAL_TICK = 1f;
+    private static final double DIAG_RADIUS = 8;
 
     /** The saved data is the source of truth; the live entity is rebuilt from it whenever the level changes. */
     static final class Ghost {
@@ -91,7 +92,26 @@ public final class GhostEntities {
             }
             return entity;
         }
+
+        /** Ghost mode: the entity joins the client level, solid and aimable like the local ghost blocks. */
+        void spawnLocal(ClientLevel level) {
+            if (entity != null && entity.isRemoved()) entityLevel = null; // the level dropped it (chunk unload): rebuild
+            Entity live = entity(level);
+            if (live == null || level.getEntity(live.getId()) == live) return;
+            live.setId(nextLocalId--);
+            level.addEntity(live);
+        }
+
+        void despawnLocal() {
+            if (entity != null && entityLevel != null && entityLevel.getEntity(entity.getId()) == entity)
+                entityLevel.removeEntity(entity.getId(), Entity.RemovalReason.DISCARDED);
+            entity = null; // a removed entity can't rejoin a level, so the next use rebuilds it
+            entityLevel = null;
+        }
     }
+
+    /** Server entity ids are positive, so local ghosts count down from here and never collide. */
+    private static int nextLocalId = -1_000_000;
 
     private static final Long2ObjectOpenHashMap<ArrayList<Ghost>> byCell = new Long2ObjectOpenHashMap<>();
     /** Other slots' entities, loaded only while the show-all-slots view is on. */
@@ -114,12 +134,15 @@ public final class GhostEntities {
     private static void insert(Ghost ghost) {
         byCell.computeIfAbsent(ghost.cell, cell -> new ArrayList<>()).add(ghost);
         ghost.stamp = System.currentTimeMillis();
+        ClientLevel level = Minecraft.getInstance().level;
+        if (GhostMode.active() && level != null) ghost.spawnLocal(level);
         GhostLayer.entitiesChanged();
     }
 
     private static void delete(Ghost ghost) {
         ArrayList<Ghost> inCell = byCell.get(ghost.cell);
         if (inCell == null || !inCell.remove(ghost)) return;
+        ghost.despawnLocal();
         if (inCell.isEmpty()) byCell.remove(ghost.cell);
         GhostLayer.entitiesChanged();
     }
@@ -129,6 +152,7 @@ public final class GhostEntities {
     }
 
     static void clear() {
+        all().forEach(Ghost::despawnLocal);
         byCell.clear();
         inactive.clear();
     }
@@ -270,7 +294,9 @@ public final class GhostEntities {
         ClientLevel level = minecraft.level;
         if (player == null || level == null || byCell.isEmpty()) return false;
         Vec3 eye = player.getEyePosition();
-        Vec3 end = eye.add(player.getViewVector(FULL_PARTIAL_TICK).scale(player.entityInteractionRange()));
+        // Ghosts are building pieces, so they get block reach rather than the shorter entity reach.
+        double reach = Math.max(player.blockInteractionRange(), player.entityInteractionRange());
+        Vec3 end = eye.add(player.getViewVector(FULL_PARTIAL_TICK).scale(reach));
         double blockDistance = minecraft.hitResult instanceof BlockHitResult block && block.getType() == HitResult.Type.BLOCK
             ? block.getLocation().distanceToSqr(eye) : Double.MAX_VALUE;
         Ghost nearest = null;
@@ -287,10 +313,35 @@ public final class GhostEntities {
                 nearestDistance = distance;
             }
         }
-        if (nearest == null) return false;
+        if (nearest == null) {
+            logMiss(level, eye, end, blockDistance);
+            return false;
+        }
         change(List.of(nearest), false, BlockPos.containing(nearest.position),
             Component.translatable("ghostwright.history.break_entity", nearest.entity(level).getType().getDescription()));
         return true;
+    }
+
+    /** Diagnostics: a left-click near ghost entities removed none; records what the ray was tested against. */
+    private static void logMiss(ClientLevel level, Vec3 eye, Vec3 end, double blockDistanceSquared) {
+        if (!Config.INSTANCE.diagnostics) return;
+        StringBuilder report = new StringBuilder("ghost entity removal missed: eye=").append(eye).append(" end=").append(end)
+            .append(" blockDistance=").append(Math.sqrt(blockDistanceSquared));
+        for (Ghost ghost : all()) {
+            if (ghost.position.distanceToSqr(eye) > DIAG_RADIUS * DIAG_RADIUS) continue;
+            Entity entity = ghost.entity(level);
+            report.append("\n    ghost at ").append(ghost.position).append(" shown=").append(LayerView.shows(ghost.cell))
+                .append(" box=").append(entity == null ? "no entity" : entity.getBoundingBox());
+        }
+        Diag.log(report.toString(), new Throwable());
+    }
+
+    /** Entering ghost mode adds the slot's entities to the level (as LocalOverlay does for blocks); leaving takes them out. */
+    static void sync(ClientLevel level, boolean ghostMode) {
+        for (Ghost ghost : all()) {
+            if (ghostMode) ghost.spawnLocal(level);
+            else ghost.despawnLocal();
+        }
     }
 
     // --- Drawing: the vanilla renderers, submitted translucent from the level's submit-collection stage ---
@@ -304,7 +355,8 @@ public final class GhostEntities {
         EntityRenderDispatcher dispatcher = minecraft.getEntityRenderDispatcher();
         SubmitNodeCollector collector = TranslucentSubmits.wrap(context.submitNodeCollector(), Config.INSTANCE.ghostOpacity);
         double maxDistance = Config.INSTANCE.outlineDistance + RENDER_DISTANCE_MARGIN;
-        for (List<Ghost> ghosts : List.of(all(), Config.INSTANCE.showAllSlots ? inactive : List.<Ghost>of())) {
+        List<Ghost> active = GhostMode.active() ? List.of() : all(); // in ghost mode they are in the level and draw solid
+        for (List<Ghost> ghosts : List.of(active, Config.INSTANCE.showAllSlots ? inactive : List.<Ghost>of())) {
             for (Ghost ghost : ghosts) {
                 if (!LayerView.shows(ghost.cell) || ghost.position.distanceToSqr(camera.pos) > maxDistance * maxDistance) continue;
                 Entity entity = ghost.entity(level);

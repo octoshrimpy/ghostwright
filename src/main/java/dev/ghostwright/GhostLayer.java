@@ -330,6 +330,7 @@ public final class GhostLayer {
     static void sync(ClientLevel level, boolean ghostMode) {
         if (level == null) return;
         LocalOverlay.bind(level);
+        GhostEntities.sync(level, ghostMode);
         if (!ghostMode) {
             LocalOverlay.restoreAll(level);
             DeletionRenderer.configChanged(); // placements are drawn only outside ghost mode
@@ -341,7 +342,9 @@ public final class GhostLayer {
 
     /** Chunk (re)loaded: its fresh real states replace the stash and the active layer is applied again. */
     static void chunkLoaded(ClientLevel level, int chunkX, int chunkZ) {
-        if (!GhostMode.active() || bySection.isEmpty()) return;
+        if (!GhostMode.active()) return;
+        GhostEntities.sync(level, true); // only re-adds the ones the level no longer holds
+        if (bySection.isEmpty()) return;
         LocalOverlay.bind(level);
         for (int sectionY = level.getMinSectionY(); sectionY <= level.getMaxSectionY(); sectionY++) {
             Long2ObjectOpenHashMap<BlockState> cells = bySection.get(SectionPos.asLong(chunkX, sectionY, chunkZ));
