@@ -3,3 +3,5 @@ build/
 logs/
 libs/
 run/
+/ghostwright-*.jar
+/ghostwright-ui-test.jar

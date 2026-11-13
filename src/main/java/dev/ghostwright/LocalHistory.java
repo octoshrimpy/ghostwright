@@ -9,7 +9,7 @@ final class LocalHistory {
 
     private record Entry(String description, Runnable undo, Runnable redo) {}
 
-    private static final int MAX = 1000;
+    private static final int MAX_ENTRIES = 1000;
     private static final ArrayList<Entry> entries = new ArrayList<>();
     private static int position = -1; // last applied entry
 
@@ -17,7 +17,7 @@ final class LocalHistory {
     static void push(String description, Runnable undo, Runnable redo) {
         entries.subList(position + 1, entries.size()).clear();
         entries.add(new Entry(description, undo, redo));
-        if (entries.size() > MAX) entries.remove(0);
+        if (entries.size() > MAX_ENTRIES) entries.remove(0);
         position = entries.size() - 1;
         redo.run();
     }

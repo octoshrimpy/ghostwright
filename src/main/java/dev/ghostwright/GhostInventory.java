@@ -35,9 +35,7 @@ final class GhostInventory {
         String worldKey = GhostLayer.serverKey(mc);
         if (mc.getConnection() != null) ops = mc.getConnection().registryAccess().createSerializationContext(NbtOps.INSTANCE);
         if (worldKey != null && !worldKey.equals(key)) {
-            key = worldKey;
-            items = null;
-            selected = 0;
+            resetState(worldKey);
             if (Config.INSTANCE.keepGhostInventory) load();
         }
         Inventory inventory = player.getInventory();
@@ -48,7 +46,7 @@ final class GhostInventory {
     }
 
     /** Copy the live (ghost) inventory back into memory and to disk. */
-    static void captureFrom(Minecraft mc, LocalPlayer player) {
+    static void captureFrom(LocalPlayer player) {
         if (key == null) return;
         Inventory inventory = player.getInventory();
         items = new ItemStack[inventory.getContainerSize()];
@@ -61,9 +59,7 @@ final class GhostInventory {
     static void clearCurrentWorld(Minecraft mc) {
         String worldKey = GhostLayer.serverKey(mc);
         if (worldKey == null) return;
-        key = worldKey;
-        items = null;
-        selected = 0;
+        resetState(worldKey);
         if (GhostMode.active() && mc.player != null) {
             mc.player.getInventory().clearContent();
             mc.player.containerMenu.setCarried(ItemStack.EMPTY);
@@ -78,7 +74,11 @@ final class GhostInventory {
     /** Disconnect: next world starts from its own file. */
     static void unload() {
         ops = null;
-        key = null;
+        resetState(null);
+    }
+
+    private static void resetState(String worldKey) {
+        key = worldKey;
         items = null;
         selected = 0;
     }

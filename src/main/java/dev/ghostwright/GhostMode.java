@@ -182,7 +182,7 @@ public final class GhostMode {
         AxiomBridge.closeEditor(); // still firewalled: its game-mode/slot packets die here
         LocalPlayer player = mc.player;
         if (player != null) {
-            GhostInventory.captureFrom(mc, player);
+            GhostInventory.captureFrom(player);
             Inventory inventory = player.getInventory();
             for (int slotIndex = 0; slotIndex < inventory.getContainerSize(); slotIndex++)
                 inventory.setItem(slotIndex, slotIndex < savedInv.length ? savedInv[slotIndex] : ItemStack.EMPTY);
@@ -253,7 +253,7 @@ public final class GhostMode {
         Minecraft mc = Minecraft.getInstance();
         GhostSelection.clear();
         AxiomBridge.closeEditor();
-        if (mc.player != null) GhostInventory.captureFrom(mc, mc.player);
+        if (mc.player != null) GhostInventory.captureFrom(mc.player);
         removeBody();
         GhostLayer.dropStash();
         AxiomBridge.restoreHistory();
@@ -308,7 +308,7 @@ public final class GhostMode {
     /** Respawn packet, before vanilla replaces the player: keep the ghost inventory it holds. */
     public static void respawning() {
         Minecraft mc = Minecraft.getInstance();
-        if (active && mc.player != null) GhostInventory.captureFrom(mc, mc.player);
+        if (active && mc.player != null) GhostInventory.captureFrom(mc.player);
     }
 
     /**
