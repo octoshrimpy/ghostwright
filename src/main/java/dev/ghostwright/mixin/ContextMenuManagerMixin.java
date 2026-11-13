@@ -10,12 +10,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Axiom's context-menu key defaults to left alt, the same as the quick-settings key. An open Axiom context menu
- * takes every mouse click, so the quick-settings bar's buttons could not be clicked. The bar wins while its key is held.
+ * takes every mouse click, so the quick-settings bar's buttons could not be clicked. The bar wins while it is wanted (key held with ghost blocks shown).
  */
 @Mixin(value = ContextMenuManager.class, remap = false)
 abstract class ContextMenuManagerMixin {
     @Inject(method = "open(Lnet/minecraft/client/gui/screens/Screen;)V", at = @At("HEAD"), cancellable = true, require = 0)
     private void ghostwright$yieldToQuickSettings(Screen screen, CallbackInfo ci) {
-        if (QuickSettingsBar.keyHeld()) ci.cancel();
+        if (QuickSettingsBar.wanted()) ci.cancel();
     }
 }

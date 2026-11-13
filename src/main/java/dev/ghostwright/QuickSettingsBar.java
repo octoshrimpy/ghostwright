@@ -55,14 +55,16 @@ public final class QuickSettingsBar {
         return tr(enabled ? "on" : "off");
     }
 
-    public static boolean keyHeld() {
-        return InputConstants.isKeyDown(KeyMappingHelper.getBoundKeyOf(Ghostwright.quickSettings).getValue());
+    /** The key is held while ghost blocks are on screen; otherwise the key stays free for Axiom and others. */
+    public static boolean wanted() {
+        boolean ghostsShown = GhostMode.active() || Config.INSTANCE.showGhostBlocks;
+        return ghostsShown && InputConstants.isKeyDown(KeyMappingHelper.getBoundKeyOf(Ghostwright.quickSettings).getValue());
     }
 
     /** Frees the cursor on the press edge and grabs it on the release edge; never per tick, which would make the screen blink. */
     static void tick(Minecraft mc) {
         boolean inWorld = mc.player != null && mc.level != null && mc.gui.screen() == null;
-        boolean held = inWorld && keyHeld();
+        boolean held = inWorld && wanted();
         if (held && !active && mc.mouseHandler.isMouseGrabbed()) {
             active = true;
             mc.mouseHandler.releaseMouse();
