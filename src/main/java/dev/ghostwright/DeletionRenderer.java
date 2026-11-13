@@ -309,6 +309,7 @@ public final class DeletionRenderer {
             boolean deletion = ghost.isAir();
             if (deletion ? !outlines : !placements) continue;
             long packed = entry.getLongKey();
+            if (GhostBook.preview == null && !LayerView.shows(packed)) continue;
             cursor.set(packed);
             BlockState real = GhostLayer.realState(level, cursor, packed);
             if (real == ghost) continue; // real world already matches

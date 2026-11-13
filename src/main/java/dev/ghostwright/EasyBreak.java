@@ -17,7 +17,7 @@ public final class EasyBreak {
         if (!Config.INSTANCE.easyBreak || level == null || !viewingGhost()) return true;
         long packed = pos.asLong();
         BlockState ghost = GhostLayer.ghostAt(packed);
-        if (ghost == null) return false;
+        if (ghost == null || !LayerView.shows(packed)) return false;
         BlockState real = GhostLayer.realState(level, pos, packed);
         return !real.isAir() && ghost != real;
     }

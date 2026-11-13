@@ -45,7 +45,7 @@ public final class GhostLayer {
     /** section key -> (packed block position -> ghost state there). Main thread only. */
     static final Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> bySection = new Long2ObjectOpenHashMap<>();
     /** Merged cells of every inactive slot; filled only while "view all slots" is on. Display only, never edited. */
-    private static final Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> inactiveSlotCells = new Long2ObjectOpenHashMap<>();
+    static final Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<BlockState>> inactiveSlotCells = new Long2ObjectOpenHashMap<>();
     private static boolean inactiveSlotCellsLoaded;
     private static String loadedKey;
     /** Active slot of the loaded world. Slot 1 is the original `<key>.ghost`; others are `<key>.s<N>.ghost`. */
@@ -575,6 +575,7 @@ public final class GhostLayer {
     }
 
     static void unload() {
+        LayerView.reset();
         dropStash();
         save();
         bySection.clear();

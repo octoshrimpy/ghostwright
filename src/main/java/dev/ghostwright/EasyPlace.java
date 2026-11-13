@@ -131,7 +131,7 @@ public final class EasyPlace {
     private static boolean isPlaceableGhost(ClientLevel level, BlockPos pos, Block heldBlock) {
         long packed = pos.asLong();
         BlockState ghost = GhostLayer.ghostAt(packed);
-        if (ghost == null || ghost.isAir() || ghost.getBlock() != heldBlock || isSecondHalf(ghost)) return false;
+        if (ghost == null || !LayerView.shows(packed) || ghost.isAir() || ghost.getBlock() != heldBlock || isSecondHalf(ghost)) return false;
         BlockState real = GhostLayer.realState(level, pos, packed);
         return ghost != real && real.canBeReplaced();
     }

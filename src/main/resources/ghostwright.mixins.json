@@ -12,6 +12,7 @@
     "DispatcherMixin",
     "KeyboardHandlerMixin",
     "MinecraftMixin",
+    "MouseHandlerMixin",
     "MultiPlayerGameModeMixin"
   ],
   "injectors": {

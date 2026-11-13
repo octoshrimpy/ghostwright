@@ -33,6 +33,7 @@ final class Materials {
         Object2IntMap<Item> need = new Object2IntLinkedOpenHashMap<>();
         for (Long2ObjectMap<BlockState> cells : sections)
             for (var entry : cells.long2ObjectEntrySet()) {
+                if (!LayerView.shows(entry.getLongKey())) continue;
                 BlockState state = entry.getValue();
                 Item item = state.getBlock().asItem();
                 if (state.isAir() || item == Items.AIR || real.apply(entry.getLongKey()) == state) continue;

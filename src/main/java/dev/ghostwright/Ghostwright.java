@@ -49,6 +49,7 @@ public final class Ghostwright implements ClientModInitializer {
         operations = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ghostwright.operations", InputConstants.KEY_N, category));
 
         quickSettings = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ghostwright.quick_settings", InputConstants.KEY_LALT, category));
+        QuickSettingsBar.init();
         Materials.init(KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ghostwright.materials", InputConstants.KEY_M, category)));
 
         // before handleKeybinds, so the wand's middle-click wins over pick-block (and Axiom's infinite-reach pick)
@@ -69,7 +70,7 @@ public final class Ghostwright implements ClientModInitializer {
                     Config.INSTANCE.showGhostBlocks ? "ghostwright.show_blocks.on" : "ghostwright.show_blocks.off", GhostLayer.slot()));
             }
             while (operations.consumeClick()) openOperations();
-            if (quickSettings.isDown() && mc.player != null && mc.level != null && mc.gui.screen() == null) mc.setScreenAndShow(new QuickSettingsScreen());
+            QuickSettingsBar.tick(mc);
             GhostMode.tick(mc);
             GhostLayer.tick(mc);
             Materials.tick(mc);
