@@ -61,6 +61,8 @@ public final class DeletionRenderer {
     private static final int ALPHA_SHIFT = 24;
     private static final int RGB_MASK = 0xFFFFFF;
     private static final int DELETED_ALPHA = 0x20 << ALPHA_SHIFT;
+    /** Box over a real block that is the right block in the wrong state (facing, half, ...): fix it rather than replace it. */
+    private static final int WRONG_STATE_RGB = 0xFFE020;
     private static final int FULL_BRIGHT = 0xF000F0; // ponytail: ghosts ignore world light; sampling level light per quad is the upgrade
     private static final float PAD = 0.004f;    // keep lines off the block faces
     private static final float LIFT = 0.002f;    // blocks each face moves out along its own normal
@@ -385,8 +387,10 @@ public final class DeletionRenderer {
         boolean replacesRealBlock = !real.isAir();
         if (deletion || replacesRealBlock && outlines) {
             // quad() emits both windings and the box shows front+back faces: ~4 alpha layers stack, so keep this low.
-            // A replacement gets the same red box as a deletion, read as "remove this, then place the ghost".
-            int outlineColor = DELETED_ALPHA | Config.INSTANCE.outlineColor & RGB_MASK;
+            // A replacement gets the same red box as a deletion, read as "remove this, then place the ghost";
+            // the right block in the wrong state gets yellow instead.
+            boolean wrongStateOnly = !deletion && real.getBlock() == ghost.getBlock();
+            int outlineColor = DELETED_ALPHA | (wrongStateOnly ? WRONG_STATE_RGB : Config.INSTANCE.outlineColor & RGB_MASK);
             emitPaddedBox(builders[BOX_LAYER], outlineColor, blockX, blockY, blockZ);
         }
         if (deletion) return;
