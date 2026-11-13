@@ -77,10 +77,12 @@ public final class QuickSettingsBar {
         return tr(enabled ? "on" : "off");
     }
 
-    /** The bar is wanted while ghost blocks are visible and the quick-settings key is down, unless Axiom's builder-tool slot is selected. */
+    /**
+     * The bar is for viewing ghost blocks in regular mode: wanted while they are shown and the quick-settings key is
+     * down. Ghost mode leaves the key to Axiom's alt menu, as does Axiom's builder-tool slot.
+     */
     public static boolean wanted() {
-        boolean ghostBlocksVisible = GhostMode.active() || Config.INSTANCE.showGhostBlocks;
-        if (!ghostBlocksVisible || onAxiomToolSlot()) return false;
+        if (GhostMode.active() || !Config.INSTANCE.showGhostBlocks || onAxiomToolSlot()) return false;
         return InputConstants.isKeyDown(KeyMappingHelper.getBoundKeyOf(Ghostwright.quickSettings).getValue());
     }
 
