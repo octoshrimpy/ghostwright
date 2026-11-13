@@ -1,6 +1,7 @@
 package dev.ghostwright;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.moulberry.axiom.buildertools.BuilderToolManager;
 import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -72,19 +73,16 @@ public final class QuickSettingsBar {
         return tr(enabled ? "on" : "off");
     }
 
-    /** Axiom keeps its builder-tool menu on the first hotbar slot; with that slot selected the key is Axiom's. */
-    private static final int AXIOM_TOOL_SLOT = 0;
-
-    /** The bar is wanted while ghost blocks are visible and the quick-settings key is down, unless Axiom's slot is selected. */
+    /** The bar is wanted while ghost blocks are visible and the quick-settings key is down, unless Axiom's builder-tool slot is selected. */
     public static boolean wanted() {
         boolean ghostBlocksVisible = GhostMode.active() || Config.INSTANCE.showGhostBlocks;
         if (!ghostBlocksVisible || onAxiomToolSlot()) return false;
         return InputConstants.isKeyDown(KeyMappingHelper.getBoundKeyOf(Ghostwright.quickSettings).getValue());
     }
 
+    /** On its builder-tool slot Axiom's alt menu holds the builder tools and quick toggles (angel blocks, collision, reach). */
     private static boolean onAxiomToolSlot() {
-        var player = Minecraft.getInstance().player;
-        return GhostOperations.AXIOM && player != null && player.getInventory().getSelectedSlot() == AXIOM_TOOL_SLOT;
+        return GhostOperations.AXIOM && BuilderToolManager.isToolSlotActive(); // only touches Axiom classes when Axiom is loaded
     }
 
     /** Frees the cursor on the press edge and grabs it on the release edge; never per tick, which would make the screen blink. */
