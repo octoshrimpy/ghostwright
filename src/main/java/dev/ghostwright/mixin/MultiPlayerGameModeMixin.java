@@ -3,6 +3,7 @@ package dev.ghostwright.mixin;
 import dev.ghostwright.EasyBreak;
 import dev.ghostwright.GhostMode;
 import dev.ghostwright.GhostWand;
+import dev.ghostwright.Ghostwright;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.core.BlockPos;
@@ -27,7 +28,7 @@ abstract class MultiPlayerGameModeMixin {
     private void ghostwright$pickBlock(BlockPos pos, boolean includeData, CallbackInfo ci) {
         if (!GhostMode.active()) return;
         ci.cancel();
-        if (GhostWand.click(2)) return; // wand: extend the box instead of picking
+        if (GhostWand.click(Ghostwright.BUTTON_PICK)) return; // wand: extend the box instead of picking
         if (minecraft.level != null)
             ghostwright$give(minecraft.level.getBlockState(pos).getCloneItemStack(minecraft.level, pos, includeData));
     }
@@ -51,15 +52,10 @@ abstract class MultiPlayerGameModeMixin {
     }
 
     // Wand never breaks: held attack (continueDestroyBlock) and Axiom's own breaking all funnel through these.
-    @Inject(method = {"startDestroyBlock", "continueDestroyBlock"}, at = @At("HEAD"), cancellable = true)
-    private void ghostwright$wandNoBreak(BlockPos pos, Direction dir, CallbackInfoReturnable<Boolean> cir) {
-        if (GhostWand.held()) cir.setReturnValue(false);
-    }
-
     // Creative held-attack calls continueDestroyBlock without startDestroyBlock, so both are guarded.
     @Inject(method = {"startDestroyBlock", "continueDestroyBlock"}, at = @At("HEAD"), cancellable = true)
-    private void ghostwright$easyBreak(BlockPos pos, Direction dir, CallbackInfoReturnable<Boolean> cir) {
-        if (!EasyBreak.allows(minecraft.level, pos)) cir.setReturnValue(false);
+    private void ghostwright$blockBreakGuard(BlockPos pos, Direction dir, CallbackInfoReturnable<Boolean> cir) {
+        if (GhostWand.held() || !EasyBreak.allows(minecraft.level, pos)) cir.setReturnValue(false);
     }
 
     @Inject(method = "destroyBlock", at = @At("HEAD"), cancellable = true)

@@ -6,13 +6,12 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.KeyPair;
@@ -29,7 +28,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -37,11 +35,6 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.Collections;
-import java.net.NetworkInterface;
-import java.net.Inet6Address;
-import java.net.Inet4Address;
-import java.nio.charset.StandardCharsets;
 import javax.crypto.Cipher;
 import javax.crypto.KeyAgreement;
 import javax.crypto.SecretKey;
@@ -67,25 +60,53 @@ import net.minecraft.network.chat.Component;
  * All maps are main-thread only.
  */
 final class Link {
-    private static final Pattern MSG = Pattern.compile("gw2[.-]([A-Za-z0-9_-]{40,})"); // accepts both "." and "-" after gw2
-    private static final SecureRandom RNG = new SecureRandom();
-    private static final LinkedHashSet<String> recent = new LinkedHashSet<>(); // payloads already handled
-    private static final long INVITE_MS = 60_000;
-    private static final int KEY = 32, SEALED = 12 + 28 + 16; // iv + (token, ip4, port, ip6, port) + GCM tag
-    private static final byte[] X25519_X509 = HexFormat.of().parseHex("302a300506032b656e032100");
+    private static final Pattern CHAT_PAYLOAD = Pattern.compile("gw2[.-]([A-Za-z0-9_-]{40,})"); // accepts both "." and "-" after gw2
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final LinkedHashSet<String> recentPayloads = new LinkedHashSet<>(); // payloads already handled
+    private static final Map<String, Pattern> nameInChatPatterns = new ConcurrentHashMap<>();
 
-    private record Out(KeyPair keys, long expires) {}
-    private record Offer(String peer, byte[] pub, long expires) {}
-    private record Waiting(DatagramSocket sock, SecretKey key, int token, String peer) {}
+    private static final int MAX_REMEMBERED_PAYLOADS = 64;
+    private static final int MAX_ACCOUNT_NAME_LENGTH = 16;
+    private static final long INVITE_LIFETIME_MILLIS = 60_000;
+    private static final long ACCEPT_REPLY_TIMEOUT_SECONDS = 30;
+    private static final int PUBLIC_KEY_SIZE = 32;
+    private static final int GCM_IV_SIZE = 12;
+    private static final int GCM_TAG_BITS = 128;
+    private static final int SEALED_PLAINTEXT_SIZE = 4 + 4 + 2 + 16 + 2; // token, ip4, port, ip6, port
+    private static final int SEALED_SIZE = GCM_IV_SIZE + SEALED_PLAINTEXT_SIZE + GCM_TAG_BITS / 8;
+    private static final byte[] X25519_X509_PREFIX = HexFormat.of().parseHex("302a300506032b656e032100");
+
+    /** The chat message kinds, each with its first byte and its exact length before the sender's account name. */
+    private enum MessageType {
+        INVITE('I', 1 + PUBLIC_KEY_SIZE),
+        ACCEPT('A', 1 + PUBLIC_KEY_SIZE + SEALED_SIZE),
+        CONFIRM('C', 1 + SEALED_SIZE);
+
+        final char code;
+        final int length;
+
+        MessageType(char code, int length) {
+            this.code = code;
+            this.length = length;
+        }
+
+        static MessageType fromCode(byte code) {
+            for (MessageType type : values()) if (type.code == code) return type;
+            return null;
+        }
+    }
+
+    private record PendingInvite(KeyPair keys, long expires) {}
+    private record Offer(String peer, byte[] publicKey, long expires) {}
+    private record Waiting(DatagramSocket socket, SecretKey key, int token, String peer) {}
     /** addr6: null when that side has no global IPv6 address. */
     record Sealed(int token, InetSocketAddress addr, InetSocketAddress addr6) {
         List<InetSocketAddress> candidates() { return addr6 == null ? List.of(addr) : List.of(addr6, addr); }
     }
 
-    private static final Map<String, Out> outgoing = new HashMap<>();    // lowercase invitee -> our invite
-    private static final Map<String, Offer> offers = new HashMap<>();    // random local id -> invite we could accept
-    private static final Map<String, Waiting> waiting = new HashMap<>(); // lowercase inviter -> accepted, awaiting C
-    private static final Set<DatagramSocket> links = ConcurrentHashMap.newKeySet(); // punching or live; any thread
+    private static final Map<String, PendingInvite> outgoing = new HashMap<>(); // lowercase invitee -> our invite
+    private static final Map<String, Offer> offers = new HashMap<>();           // random local id -> invite we could accept
+    private static final Map<String, Waiting> waiting = new HashMap<>();        // lowercase inviter -> accepted, awaiting C
 
     static void register(CommandDispatcher<FabricClientCommandSource> dispatcher) {
         dispatcher.register(ClientCommands.literal("ghostwright")
@@ -94,10 +115,9 @@ final class Link {
             .then(ClientCommands.literal("accept").then(ClientCommands.argument("id", StringArgumentType.word())
                 .executes(context -> { accept(StringArgumentType.getString(context, "id")); return 1; })))
             .then(ClientCommands.literal("leave").executes(context -> { Session.closeAll(); return 1; }))
-            .then(ClientCommands.literal("nat").executes(context -> { nat(); return 1; }))
+            .then(ClientCommands.literal("nat").executes(context -> { checkNat(); return 1; }))
             .then(book("export", GhostBook::export))
             .then(book("import", GhostBook::importBook)));
-
     }
 
     /** {@code /ghostwright <name> [slot]} for the book commands; the slot defaults to the active one. */
@@ -112,9 +132,9 @@ final class Link {
     static void reset() {
         outgoing.clear();
         offers.clear();
-        waiting.values().forEach(waitingLink -> waitingLink.sock.close());
+        waiting.values().forEach(waitingLink -> waitingLink.socket.close());
         waiting.clear();
-        links.forEach(DatagramSocket::close); // the world key doesn't name the server, so no link may outlive it
+        HolePunch.closeAll(); // the world key doesn't name the server, so no link may outlive it
     }
 
     // ---- chat rendezvous ----
@@ -122,39 +142,40 @@ final class Link {
     /** Returns true to hide the message (it was one of ours). {@code verified}: the sender the server attested, if any. */
     static boolean onChat(Component text, String verified) {
         String chatText = text.getString();
-        Matcher matcher = MSG.matcher(chatText);
+        Matcher matcher = CHAT_PAYLOAD.matcher(chatText);
         if (!matcher.find()) return false;
         // Social spy and similar plugins deliver a second copy; a repeated invite would void the first [Accept].
-        if (!recent.add(matcher.group(1))) return true;
-        if (recent.size() > 64) recent.removeFirst();
-        byte[] msg;
+        if (!recentPayloads.add(matcher.group(1))) return true;
+        if (recentPayloads.size() > MAX_REMEMBERED_PAYLOADS) recentPayloads.removeFirst();
+        byte[] message;
         try {
-            msg = Base64.getUrlDecoder().decode(matcher.group(1));
+            message = Base64.getUrlDecoder().decode(matcher.group(1));
         } catch (IllegalArgumentException exception) {
             return false;
         }
-        int want = msg[0] == 'I' ? 1 + KEY : msg[0] == 'A' ? 1 + KEY + SEALED : msg[0] == 'C' ? 1 + SEALED : -1;
-        if (want < 0 || msg.length < want || msg.length > want + 16) return false;
+        MessageType type = MessageType.fromCode(message[0]);
+        if (type == null || message.length < type.length || message.length > type.length + MAX_ACCOUNT_NAME_LENGTH) return false;
 
-        Minecraft mc = Minecraft.getInstance();
-        List<String> online = others(mc);
-        String claim = new String(msg, want, msg.length - want, StandardCharsets.US_ASCII);
-        if (claim.equalsIgnoreCase(mc.getUser().getName())) return true; // the server echoing our own whisper
-        String from = resolve(verified != null ? verified : sender(chatText.substring(0, matcher.start()), online), claim, online);
-        msg = Arrays.copyOf(msg, want);
+        Minecraft minecraft = Minecraft.getInstance();
+        String ownName = minecraft.getUser().getName();
+        List<String> online = onlineOthers(minecraft);
+        String claimedName = new String(message, type.length, message.length - type.length, StandardCharsets.US_ASCII);
+        if (claimedName.equalsIgnoreCase(ownName)) return true; // the server echoing our own whisper
+        String from = resolve(verified != null ? verified : sender(chatText.substring(0, matcher.start()), online), claimedName, online);
+        message = Arrays.copyOf(message, type.length);
         if (from == null) {
             say(Component.literal("Got a co-op message but couldn't tell who sent it."));
             return true;
         }
-        if (from.equals(mc.getUser().getName())) return true;
+        if (from.equals(ownName)) return true;
         long now = System.currentTimeMillis();
         outgoing.values().removeIf(entry -> entry.expires < now);
         offers.values().removeIf(entry -> entry.expires < now);
         try {
-            switch (msg[0]) {
-                case 'I' -> onInvite(from, Arrays.copyOfRange(msg, 1, msg.length), now);
-                case 'A' -> onAccepted(from, msg);
-                default -> onConfirmed(from, msg);
+            switch (type) {
+                case INVITE -> onInvite(from, Arrays.copyOfRange(message, 1, message.length), now);
+                case ACCEPT -> onAccepted(from, message);
+                case CONFIRM -> onConfirmed(from, message);
             }
         } catch (GeneralSecurityException | RuntimeException exception) {
             Ghostwright.LOG.debug("Bad link message", exception);
@@ -162,12 +183,12 @@ final class Link {
         return true;
     }
 
-    private static List<String> others(Minecraft mc) {
+    private static List<String> onlineOthers(Minecraft minecraft) {
         List<String> names = new ArrayList<>();
-        if (mc.getConnection() == null) return names;
-        for (PlayerInfo onlinePlayer : mc.getConnection().getOnlinePlayers()) {
+        if (minecraft.getConnection() == null) return names;
+        for (PlayerInfo onlinePlayer : minecraft.getConnection().getOnlinePlayers()) {
             String name = onlinePlayer.getProfile().name();
-            if (!name.equals(mc.getUser().getName())) names.add(name);
+            if (!name.equals(minecraft.getUser().getName())) names.add(name);
         }
         return names;
     }
@@ -189,83 +210,96 @@ final class Link {
      */
     static String sender(String before, Iterable<String> names) {
         String best = null;
-        int at = Integer.MAX_VALUE;
+        int earliestStart = Integer.MAX_VALUE;
         for (String name : names) {
-            Matcher matcher = Pattern.compile("(?<![A-Za-z0-9_])" + Pattern.quote(name) + "(?![A-Za-z0-9_])").matcher(before);
-            if (matcher.find() && matcher.start() < at) { at = matcher.start(); best = name; }
+            Pattern wholeName = nameInChatPatterns.computeIfAbsent(name,
+                key -> Pattern.compile("(?<![A-Za-z0-9_])" + Pattern.quote(key) + "(?![A-Za-z0-9_])"));
+            Matcher matcher = wholeName.matcher(before);
+            if (matcher.find() && matcher.start() < earliestStart) {
+                earliestStart = matcher.start();
+                best = name;
+            }
         }
         return best;
     }
 
     /** Records the invite and shows it. No reply, socket or STUN: nothing leaves this client until [Accept] is clicked. */
-    private static void onInvite(String from, byte[] pub, long now) {
-        Out mine = outgoing.get(lower(from));
-        if (mine != null && Arrays.equals(raw(mine.keys), pub)) return; // server echoing our own whisper back
+    private static void onInvite(String from, byte[] publicKey, long now) {
+        PendingInvite mine = outgoing.get(lower(from));
+        if (mine != null && Arrays.equals(raw(mine.keys), publicKey)) return; // server echoing our own whisper back
         offers.values().removeIf(offer -> offer.peer.equals(from)); // newest invite per sender wins
         // Random per invite, so [Accept] can't be retargeted by a newer invite or a crafted click event.
-        String id = HexFormat.of().toHexDigits(RNG.nextLong());
-        offers.put(id, new Offer(from, pub, now + INVITE_MS));
+        String id = HexFormat.of().toHexDigits(RANDOM.nextLong());
+        offers.put(id, new Offer(from, publicKey, now + INVITE_LIFETIME_MILLIS));
         say(Component.literal("Ghost co-op invite from " + from + ". Accepting shares your IP address with them. ")
             .append(Component.literal("[Accept]").withStyle(style -> style.withColor(ChatFormatting.GREEN).withBold(true)
                 .withClickEvent(new ClickEvent.RunCommand("/ghostwright accept " + id)))));
     }
 
     /** Inviter: the invited player accepted, so now send them our address and start punching. */
-    private static void onAccepted(String from, byte[] msg) throws GeneralSecurityException {
-        Out sentInvite = outgoing.get(lower(from));
+    private static void onAccepted(String from, byte[] message) throws GeneralSecurityException {
+        PendingInvite sentInvite = outgoing.get(lower(from));
         if (sentInvite == null) return;
-        byte[] pub = Arrays.copyOfRange(msg, 1, 1 + KEY);
-        SecretKey key = agree(sentInvite.keys, pub, raw(sentInvite.keys), pub);
-        Sealed in = unseal(key, 'A', msg, 1 + KEY); // throws before anything is consumed if forged
+        byte[] inviteePublicKey = Arrays.copyOfRange(message, 1, 1 + PUBLIC_KEY_SIZE);
+        SecretKey key = agree(sentInvite.keys, inviteePublicKey, raw(sentInvite.keys), inviteePublicKey);
+        Sealed inviteeAddress = unseal(key, MessageType.ACCEPT.code, message, 1 + PUBLIC_KEY_SIZE); // throws before anything is consumed if forged
         outgoing.remove(lower(from));
-        withAddress((socket, mine) -> {
+        withAddress((socket, ourAddress) -> {
             try {
-                whisper(from, concat(new byte[] {'C'}, seal(key, 'C', in.token, mine, ipv6(socket))));
-                punch(socket, in.token, in.candidates(), from, true);
+                byte[] sealedAddress = seal(key, MessageType.CONFIRM.code, inviteeAddress.token, ourAddress, StunClient.globalIpv6Address(socket));
+                whisper(from, concat(new byte[] {(byte) MessageType.CONFIRM.code}, sealedAddress));
+                HolePunch.start(socket, inviteeAddress.token, inviteeAddress.candidates(), from, true);
             } catch (GeneralSecurityException exception) {
                 socket.close();
-                say(Component.literal("Link error: " + exception.getMessage()));
+                sayError(exception);
             }
         });
     }
 
     /** Invitee: the inviter's address arrived. */
-    private static void onConfirmed(String from, byte[] msg) throws GeneralSecurityException {
+    private static void onConfirmed(String from, byte[] message) throws GeneralSecurityException {
         Waiting waiter = waiting.get(lower(from));
         if (waiter == null) return;
-        Sealed in = unseal(waiter.key, 'C', msg, 1);
-        if (in.token != waiter.token) return;
+        Sealed inviterAddress = unseal(waiter.key, MessageType.CONFIRM.code, message, 1);
+        if (inviterAddress.token != waiter.token) return;
         waiting.remove(lower(from));
-        punch(waiter.sock, waiter.token, in.candidates(), waiter.peer, false);
+        HolePunch.start(waiter.socket, waiter.token, inviterAddress.candidates(), waiter.peer, false);
     }
 
     static void invite(String peer) {
         long now = System.currentTimeMillis();
         outgoing.values().removeIf(entry -> entry.expires < now);
-        if (outgoing.containsKey(lower(peer))) { say(Component.literal("Invite to " + peer + " is still pending.")); return; }
+        if (outgoing.containsKey(lower(peer))) {
+            say(Component.literal("Invite to " + peer + " is still pending."));
+            return;
+        }
         try {
             KeyPair keys = keys();
-            outgoing.put(lower(peer), new Out(keys, now + INVITE_MS));
-            whisper(peer, concat(new byte[] {'I'}, raw(keys)));
+            outgoing.put(lower(peer), new PendingInvite(keys, now + INVITE_LIFETIME_MILLIS));
+            whisper(peer, concat(new byte[] {(byte) MessageType.INVITE.code}, raw(keys)));
             say(Component.literal("Invite sent to " + peer + ". Waiting for them to accept..."));
         } catch (GeneralSecurityException exception) {
-            say(Component.literal("Link error: " + exception.getMessage()));
+            sayError(exception);
         }
     }
 
     private static void accept(String id) {
         Offer offer = offers.remove(id);
-        if (offer == null || offer.expires < System.currentTimeMillis()) { say(Component.literal("That invite has expired.")); return; }
-        withAddress((socket, mine) -> {
+        if (offer == null || offer.expires < System.currentTimeMillis()) {
+            say(Component.literal("That invite has expired."));
+            return;
+        }
+        withAddress((socket, ourAddress) -> {
             try {
                 KeyPair keys = keys();
-                byte[] pub = raw(keys);
-                SecretKey key = agree(keys, offer.pub, offer.pub, pub);
-                Waiting waiter = new Waiting(socket, key, RNG.nextInt(), offer.peer);
-                Waiting old = waiting.put(lower(offer.peer), waiter);
-                if (old != null) old.sock.close();
-                whisper(offer.peer, concat(new byte[] {'A'}, pub, seal(key, 'A', waiter.token, mine, ipv6(socket))));
-                CompletableFuture.delayedExecutor(30, TimeUnit.SECONDS).execute(() -> Minecraft.getInstance().execute(() -> {
+                byte[] ourPublicKey = raw(keys);
+                SecretKey key = agree(keys, offer.publicKey, offer.publicKey, ourPublicKey);
+                Waiting waiter = new Waiting(socket, key, RANDOM.nextInt(), offer.peer);
+                Waiting replaced = waiting.put(lower(offer.peer), waiter);
+                if (replaced != null) replaced.socket.close();
+                byte[] sealedAddress = seal(key, MessageType.ACCEPT.code, waiter.token, ourAddress, StunClient.globalIpv6Address(socket));
+                whisper(offer.peer, concat(new byte[] {(byte) MessageType.ACCEPT.code}, ourPublicKey, sealedAddress));
+                CompletableFuture.delayedExecutor(ACCEPT_REPLY_TIMEOUT_SECONDS, TimeUnit.SECONDS).execute(() -> Minecraft.getInstance().execute(() -> {
                     if (waiting.remove(lower(offer.peer), waiter)) {
                         socket.close();
                         say(Component.literal("No reply from " + offer.peer + "."));
@@ -273,7 +307,7 @@ final class Link {
                 }));
             } catch (GeneralSecurityException exception) {
                 socket.close();
-                say(Component.literal("Link error: " + exception.getMessage()));
+                sayError(exception);
             }
         });
     }
@@ -281,10 +315,10 @@ final class Link {
     private static void whisper(String peer, byte[] body) {
         // No dot: server link filters take "gw2.xyz" for a domain and replace it with [LINK].
         // Our account name rides along: chat may show a nickname instead.
-        Minecraft mc = Minecraft.getInstance();
-        body = concat(body, mc.getUser().getName().getBytes(StandardCharsets.US_ASCII));
-        String payload = "gw2-" + Base64.getUrlEncoder().withoutPadding().encodeToString(body);
-        if (mc.player != null) mc.player.connection.sendCommand(Config.INSTANCE.whisperCommand.formatted(peer, payload));
+        Minecraft minecraft = Minecraft.getInstance();
+        byte[] bodyWithName = concat(body, minecraft.getUser().getName().getBytes(StandardCharsets.US_ASCII));
+        String payload = "gw2-" + Base64.getUrlEncoder().withoutPadding().encodeToString(bodyWithName);
+        if (minecraft.player != null) minecraft.player.connection.sendCommand(Config.INSTANCE.whisperCommand.formatted(peer, payload));
     }
 
     private static String lower(String name) {
@@ -299,33 +333,33 @@ final class Link {
 
     /** Raw 32-byte public key: the tail of the fixed-prefix X.509 encoding. */
     static byte[] raw(KeyPair keys) {
-        byte[] enc = keys.getPublic().getEncoded();
-        return Arrays.copyOfRange(enc, enc.length - KEY, enc.length);
+        byte[] encoded = keys.getPublic().getEncoded();
+        return Arrays.copyOfRange(encoded, encoded.length - PUBLIC_KEY_SIZE, encoded.length);
     }
 
     /** Shared AES key, bound to both public keys. */
     static SecretKey agree(KeyPair mine, byte[] theirs, byte[] inviter, byte[] accepter) throws GeneralSecurityException {
-        KeyAgreement ka = KeyAgreement.getInstance("X25519");
-        ka.init(mine.getPrivate());
-        ka.doPhase(KeyFactory.getInstance("X25519").generatePublic(new X509EncodedKeySpec(concat(X25519_X509, theirs))), true);
+        KeyAgreement agreement = KeyAgreement.getInstance("X25519");
+        agreement.init(mine.getPrivate());
+        agreement.doPhase(KeyFactory.getInstance("X25519").generatePublic(new X509EncodedKeySpec(concat(X25519_X509_PREFIX, theirs))), true);
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        digest.update(ka.generateSecret());
+        digest.update(agreement.generateSecret());
         digest.update(inviter);
         return new SecretKeySpec(digest.digest(accepter), "AES");
     }
 
     static byte[] seal(SecretKey key, char type, int token, InetSocketAddress address, InetSocketAddress address6) throws GeneralSecurityException {
-        byte[] iv = new byte[12];
-        RNG.nextBytes(iv);
-        ByteBuffer buffer = ByteBuffer.allocate(28).putInt(token).put(address.getAddress().getAddress()).putShort((short) address.getPort());
+        byte[] iv = new byte[GCM_IV_SIZE];
+        RANDOM.nextBytes(iv);
+        ByteBuffer buffer = ByteBuffer.allocate(SEALED_PLAINTEXT_SIZE).putInt(token).put(address.getAddress().getAddress()).putShort((short) address.getPort());
         if (address6 != null) buffer.put(address6.getAddress().getAddress()).putShort((short) address6.getPort());
-        byte[] plain = buffer.array(); // no IPv6: zeros
-        return concat(iv, gcm(Cipher.ENCRYPT_MODE, key, type, iv).doFinal(plain));
+        byte[] plaintext = buffer.array(); // no IPv6: zeros
+        return concat(iv, gcm(Cipher.ENCRYPT_MODE, key, type, iv).doFinal(plaintext));
     }
 
-    static Sealed unseal(SecretKey key, char type, byte[] msg, int at) throws GeneralSecurityException {
-        Cipher cipher = gcm(Cipher.DECRYPT_MODE, key, type, Arrays.copyOfRange(msg, at, at + 12));
-        ByteBuffer buffer = ByteBuffer.wrap(cipher.doFinal(msg, at + 12, msg.length - at - 12));
+    static Sealed unseal(SecretKey key, char type, byte[] message, int offset) throws GeneralSecurityException {
+        Cipher cipher = gcm(Cipher.DECRYPT_MODE, key, type, Arrays.copyOfRange(message, offset, offset + GCM_IV_SIZE));
+        ByteBuffer buffer = ByteBuffer.wrap(cipher.doFinal(message, offset + GCM_IV_SIZE, message.length - offset - GCM_IV_SIZE));
         int token = buffer.getInt();
         byte[] ip = new byte[4], ip6 = new byte[16];
         buffer.get(ip);
@@ -342,193 +376,70 @@ final class Link {
 
     private static Cipher gcm(int mode, SecretKey key, char type, byte[] iv) throws GeneralSecurityException {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(mode, key, new GCMParameterSpec(128, iv));
+        cipher.init(mode, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
         cipher.updateAAD(new byte[] {(byte) type}); // an A can't be replayed as a C
         return cipher;
     }
 
     private static byte[] concat(byte[]... parts) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        for (byte[] part : parts) out.writeBytes(part);
-        return out.toByteArray();
+        ByteArrayOutputStream joined = new ByteArrayOutputStream();
+        for (byte[] part : parts) joined.writeBytes(part);
+        return joined.toByteArray();
     }
 
-    // ---- UDP: STUN + punch ----
+    // ---- UDP ----
 
-    private static DatagramSocket open() {
+    private static DatagramSocket openSocket() {
         int port = Config.INSTANCE.linkPort;
-        try { return new DatagramSocket(port > 0 && port < 65536 ? port : 0); }
-        catch (IOException exception) { say(Component.literal("Can't open UDP port " + port + " (one link at a time on a fixed port): " + exception.getMessage())); return null; }
+        try {
+            return new DatagramSocket(port > 0 && port < 65536 ? port : 0);
+        } catch (IOException exception) {
+            say(Component.literal("Can't open UDP port " + port + " (one link at a time on a fixed port): " + exception.getMessage()));
+            return null;
+        }
     }
 
     /** Opens a socket and runs STUN off the main thread, then resumes on it. */
     private static void withAddress(BiConsumer<DatagramSocket, InetSocketAddress> then) {
-        Thread thread = new Thread(() -> {
-            DatagramSocket socket = open();
-            InetSocketAddress mine = socket == null ? null : stun(socket);
-            if (mine == null) { if (socket != null) socket.close(); return; }
-            Minecraft.getInstance().execute(() -> then.accept(socket, mine));
-        }, "ghostwright-stun");
-        thread.setDaemon(true);
-        thread.start();
-    }
-
-    private static InetSocketAddress stun(DatagramSocket socket) { return stun(socket, "stun.l.google.com", 19302); }
-
-    /**
-     * IPv6 usually has no NAT, only a stateful firewall that both sides' pings open. Our global address with this
-     * socket's port; null without one, or when the socket is IPv4-only.
-     */
-    // ponytail: first global address found; may pick a stable one over a temporary privacy address
-    static InetSocketAddress ipv6(DatagramSocket socket) {
-        if (socket.getLocalAddress() instanceof Inet4Address && !socket.getLocalAddress().isAnyLocalAddress()) return null;
-        try {
-            for (NetworkInterface networkInterface : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                if (!networkInterface.isUp() || networkInterface.isLoopback() || networkInterface.isVirtual()) continue;
-                for (InetAddress address : Collections.list(networkInterface.getInetAddresses()))
-                    if (address instanceof Inet6Address && globalV6(address.getAddress()))
-                        return new InetSocketAddress(InetAddress.getByAddress(address.getAddress()), socket.getLocalPort());
+        startDaemon("ghostwright-stun", () -> {
+            DatagramSocket socket = openSocket();
+            InetSocketAddress publicAddress = socket == null ? null : StunClient.queryAddress(socket, StunClient.PRIMARY_SERVER);
+            if (publicAddress == null) {
+                if (socket != null) socket.close();
+                return;
             }
-        } catch (IOException exception) {
-            Ghostwright.LOG.debug("No IPv6", exception);
-        }
-        return null;
+            Minecraft.getInstance().execute(() -> then.accept(socket, publicAddress));
+        });
     }
-
-    /** Global unicast 2000::/3 only: not link-local, unique-local, multicast or mapped. */
-    static boolean globalV6(byte[] address) { return address.length == 16 && (address[0] & 0xE0) == 0x20; }
 
     /** Two STUN servers from one socket: a different public port per destination means IPv4 punching can't work. */
-    private static void nat() {
-        Thread thread = new Thread(() -> {
-            DatagramSocket socket = open();
+    private static void checkNat() {
+        startDaemon("ghostwright-nat", () -> {
+            DatagramSocket socket = openSocket();
             if (socket == null) return;
             try {
-                InetSocketAddress first = stun(socket), second = first == null ? null : stun(socket, "stun.cloudflare.com", 3478);
+                InetSocketAddress first = StunClient.queryAddress(socket, StunClient.PRIMARY_SERVER);
+                InetSocketAddress second = first == null ? null : StunClient.queryAddress(socket, StunClient.SECONDARY_SERVER);
                 if (second != null) say(Component.literal(first.getPort() == second.getPort()
                     ? "IPv4: your NAT keeps the same port. Direct links should work if the other side's does too."
                     : "IPv4: your NAT changes the port per destination (symmetric NAT). Direct IPv4 links can't work from here."));
-                say(Component.literal(ipv6(socket) != null
+                say(Component.literal(StunClient.globalIpv6Address(socket) != null
                     ? "IPv6: available. Links try it first when both sides have it."
                     : "IPv6: not available here."));
             } finally {
                 socket.close();
             }
-        }, "ghostwright-nat");
+        });
+    }
+
+    static void startDaemon(String name, Runnable task) {
+        Thread thread = new Thread(task, name);
         thread.setDaemon(true);
         thread.start();
     }
 
-    /** One STUN binding request on this socket; the reply is our public ip:port as the NAT maps this socket. */
-    private static InetSocketAddress stun(DatagramSocket socket, String host, int stunPort) {
-        try {
-            ByteBuffer req = ByteBuffer.allocate(20).putShort((short) 1).putShort((short) 0).putInt(0x2112A442);
-            byte[] tx = new byte[12];
-            RNG.nextBytes(tx);
-            req.put(tx);
-            // ponytail: hardcoded public STUN; make it config if Google ever drops it
-            socket.send(new DatagramPacket(req.array(), 20, new InetSocketAddress(host, stunPort)));
-            byte[] buf = new byte[1500];
-            long deadline = System.nanoTime() + 2_000_000_000L;
-            // A fixed port can still be getting a just-closed peer's packets: skip anything that isn't our reply.
-            while (true) {
-                int left = (int) ((deadline - System.nanoTime()) / 1_000_000);
-                if (left <= 0) throw new SocketTimeoutException("no reply from " + host);
-                socket.setSoTimeout(left);
-                DatagramPacket reply = new DatagramPacket(buf, buf.length);
-                socket.receive(reply);
-                if (!stunReply(buf, reply.getLength(), tx)) continue;
-                InetSocketAddress address = stunAddress(buf, reply.getLength());
-                if (address != null) return address;
-                break;
-            }
-        } catch (IOException | RuntimeException exception) { // RuntimeException: garbled reply
-            say(Component.literal("STUN failed: " + exception.getMessage()));
-            return null;
-        }
-        say(Component.literal("STUN gave no IPv4 address."));
-        return null;
-    }
-
-    /** A binding success response carrying our transaction id. */
-    static boolean stunReply(byte[] packet, int length, byte[] tx) {
-        if (length < 20 || packet[0] != 0x01 || packet[1] != 0x01) return false;
-        ByteBuffer reader = ByteBuffer.wrap(packet);
-        if (reader.getInt(4) != 0x2112A442) return false;
-        return Arrays.equals(packet, 8, 20, tx, 0, 12);
-    }
-
-    /** The (XOR-)MAPPED-ADDRESS IPv4 in a STUN reply, or null. */
-    static InetSocketAddress stunAddress(byte[] packet, int length) throws IOException {
-        ByteBuffer reader = ByteBuffer.wrap(packet, 0, length).position(20);
-        while (reader.remaining() >= 4) {
-            int attributeType = reader.getShort() & 0xFFFF, len = reader.getShort() & 0xFFFF, at = reader.position();
-            if (len > reader.remaining()) return null;
-            if ((attributeType == 0x0020 || attributeType == 0x0001) && len >= 8 && reader.get(at + 1) == 1) {
-                int port = reader.getShort(at + 2) & 0xFFFF;
-                byte[] ip = new byte[4];
-                for (int offset = 0; offset < 4; offset++) ip[offset] = reader.get(at + 4 + offset);
-                if (attributeType == 0x0020) {
-                    port ^= 0x2112;
-                    ip[0] ^= 0x21; ip[1] ^= 0x12; ip[2] ^= (byte) 0xA4; ip[3] ^= 0x42;
-                }
-                return new InetSocketAddress(InetAddress.getByAddress(ip), port);
-            }
-            reader.position(Math.min(length, at + ((len + 3) & ~3)));
-        }
-        return null;
-    }
-
-    /** Both sides call this at about the same time: ping the peer, answer theirs; the first pong becomes a Session. */
-    private static void punch(DatagramSocket socket, int token, List<InetSocketAddress> candidates, String name, boolean inviter) {
-        links.add(socket);
-        ArrayList<InetSocketAddress> peers = new ArrayList<>(candidates); // punch thread only
-        Thread thread = new Thread(() -> {
-            try {
-                long end = System.nanoTime() + 15_000_000_000L;
-                socket.setSoTimeout(250);
-                byte[] buf = new byte[32];
-                while (System.nanoTime() < end) {
-                    for (InetSocketAddress peer : peers) {
-                        try { send(socket, peer, 'P', token, System.nanoTime()); }
-                        catch (IOException ignored) { /* no IPv6 route, for example: the other candidate may still work */ }
-                    }
-                    try {
-                        DatagramPacket received = new DatagramPacket(buf, buf.length);
-                        socket.receive(received);
-                        ByteBuffer buffer = ByteBuffer.wrap(buf, 0, received.getLength());
-                        if (received.getLength() < 17 || buffer.getInt() != Session.MAGIC || buffer.getInt() != token) continue;
-                        char type = (char) buffer.get();
-                        long sent = buffer.getLong();
-                        if (type == 'P') {
-                            // A symmetric NAT's ping comes from a port STUN never saw: ping that address from now on too.
-                            InetSocketAddress from = (InetSocketAddress) received.getSocketAddress();
-                            if (!peers.contains(from)) peers.add(from);
-                            send(socket, from, 'R', token, sent);
-                        }
-                        else if (type == 'R') {
-                            say(Component.literal("Direct link to " + name + " is up (" + (System.nanoTime() - sent) / 1_000_000 + " ms). Syncing ghost blocks."));
-                            new Session(socket, (InetSocketAddress) received.getSocketAddress(), token, name, inviter).run(); // keeps the socket until the link closes
-                            return;
-                        }
-                    } catch (SocketTimeoutException ignored) {}
-                }
-                socket.close();
-                say(Component.literal("No direct link to " + name + " (NAT blocked it, or they didn't accept)."));
-            } catch (IOException exception) {
-                socket.close();
-                say(Component.literal("Link error: " + exception.getMessage()));
-            } finally {
-                links.remove(socket);
-            }
-        }, "ghostwright-link");
-        thread.setDaemon(true);
-        thread.start();
-    }
-
-    private static void send(DatagramSocket socket, InetSocketAddress to, char type, int token, long time) throws IOException {
-        byte[] datagram = ByteBuffer.allocate(17).putInt(Session.MAGIC).putInt(token).put((byte) type).putLong(time).array();
-        socket.send(new DatagramPacket(datagram, datagram.length, to));
+    static void sayError(Exception exception) {
+        say(Component.literal("Link error: " + exception.getMessage()));
     }
 
     static void say(Component message) {

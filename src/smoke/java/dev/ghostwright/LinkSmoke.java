@@ -24,8 +24,8 @@ public final class LinkSmoke {
         check(in.candidates().equals(List.of(addr6, addr)), "IPv6 tried first");
         check(Link.unseal(inviter, 'A', Link.seal(invitee, 'A', 42, addr, null), 0).addr6() == null, "no IPv6");
         check(sealed.length == 12 + 28 + 16, "sealed size");
-        check(Link.globalV6(addr6.getAddress().getAddress()) && !Link.globalV6(InetAddress.getByName("fe80::1").getAddress())
-            && !Link.globalV6(InetAddress.getByName("fd00::1").getAddress()), "global IPv6 only");
+        check(StunClient.isGlobalIpv6(addr6.getAddress().getAddress()) && !StunClient.isGlobalIpv6(InetAddress.getByName("fe80::1").getAddress())
+            && !StunClient.isGlobalIpv6(InetAddress.getByName("fd00::1").getAddress()), "global IPv6 only");
         for (int offset = 0; offset + 4 <= sealed.length; offset++)
             check(!(sealed[offset] == (byte) 203 && sealed[offset + 1] == 0 && sealed[offset + 2] == 113 && sealed[offset + 3] == 7), "plain IP in payload");
 
@@ -53,11 +53,11 @@ public final class LinkSmoke {
             .putShort((short) 0x0020).putShort((short) 8).put((byte) 0).put((byte) 1).putShort((short) (24455 ^ 0x2112))
             .put((byte) (1 ^ 0x21)).put((byte) (2 ^ 0x12)).put((byte) (3 ^ 0xA4)).put((byte) (4 ^ 0x42));
         byte[] reply = stunReply.array();
-        check(Link.stunReply(reply, 32, tx), "stun reply ok");
-        check(new InetSocketAddress("1.2.3.4", 24455).equals(Link.stunAddress(reply, 32)), "stun xor address");
+        check(StunClient.isReplyTo(reply, 32, tx), "stun reply ok");
+        check(new InetSocketAddress("1.2.3.4", 24455).equals(StunClient.mappedAddress(reply, 32)), "stun xor address");
         byte[] stray = ByteBuffer.allocate(59).putInt(Session.MAGIC).putInt(1).put((byte) 'S').array();
-        check(!Link.stunReply(stray, 59, tx) && !Link.stunReply(reply, 32, new byte[12]), "stray packet skipped");
-        check(Link.stunAddress(Arrays.copyOf(reply, 26), 26) == null, "truncated attribute");
+        check(!StunClient.isReplyTo(stray, 59, tx) && !StunClient.isReplyTo(reply, 32, new byte[12]), "stray packet skipped");
+        check(StunClient.mappedAddress(Arrays.copyOf(reply, 26), 26) == null, "truncated attribute");
         System.out.println("LinkSmoke OK");
     }
 

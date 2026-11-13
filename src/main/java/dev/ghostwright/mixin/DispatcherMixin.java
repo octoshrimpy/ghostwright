@@ -37,7 +37,7 @@ abstract class DispatcherMixin {
     }
 
     @Inject(method = "applyBlockBuffer(Lcom/moulberry/axiom/world_modification/BlockBuffer;Z)V", at = @At("HEAD"), cancellable = true, require = 0)
-    private static void ghostwright$blocks(BlockBuffer buffer, boolean flag, CallbackInfo ci) {
+    private static void ghostwright$blocks(BlockBuffer buffer, boolean select, CallbackInfo ci) {
         if (!GhostMode.active()) return;
         ci.cancel();
         AxiomOperations.redirect(buffer);
@@ -46,6 +46,8 @@ abstract class DispatcherMixin {
     /**
      * Copy/move/paste ask the server for block data; in ghost mode that packet never leaves, so answer from the
      * client level (which holds the ghost blocks) instead of leaving the tool waiting for a reply.
+     * Like the other hooks this uses require = 0, but MixinPlugin does not verify it: if it stops matching, the
+     * tool waits for a server reply that never comes, which is a stuck tool, not a write to the real world.
      */
     @Inject(method = "requestChunkData(Lit/unimi/dsi/fastutil/longs/LongSet;Lit/unimi/dsi/fastutil/longs/LongSet;ZLcom/moulberry/axiom/world_modification/ChunkDataConsumer;)V", at = @At("HEAD"), cancellable = true, require = 0)
     private static void ghostwright$chunkData(LongSet blockEntities, LongSet sections, boolean entitiesInSections, ChunkDataConsumer consumer, CallbackInfo ci) {

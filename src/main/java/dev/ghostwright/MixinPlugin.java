@@ -22,6 +22,9 @@ public final class MixinPlugin implements IMixinConfigPlugin {
         "tryLoadHistory(Ljava/lang/String;)V",
     };
 
+    /** Every handler method in our mixins is named ghostwright$something. */
+    private static final String HANDLER_NAME_MARKER = "ghostwright$";
+
     static volatile boolean dispatcherHooked;
 
     @Override
@@ -38,13 +41,13 @@ public final class MixinPlugin implements IMixinConfigPlugin {
     }
 
     /** Does the named method exist and call one of our handlers? */
-    private static boolean calls(ClassNode cls, String nameAndDesc) {
-        int paren = nameAndDesc.indexOf('(');
-        String name = nameAndDesc.substring(0, paren), desc = nameAndDesc.substring(paren);
-        for (MethodNode method : cls.methods) {
-            if (!method.name.equals(name) || !method.desc.equals(desc)) continue;
-            for (AbstractInsnNode insn : method.instructions)
-                if (insn instanceof MethodInsnNode call && call.name.contains("ghostwright$")) return true;
+    private static boolean calls(ClassNode targetClass, String nameAndDesc) {
+        int parenthesis = nameAndDesc.indexOf('(');
+        String name = nameAndDesc.substring(0, parenthesis), descriptor = nameAndDesc.substring(parenthesis);
+        for (MethodNode method : targetClass.methods) {
+            if (!method.name.equals(name) || !method.desc.equals(descriptor)) continue;
+            for (AbstractInsnNode instruction : method.instructions)
+                if (instruction instanceof MethodInsnNode call && call.name.contains(HANDLER_NAME_MARKER)) return true;
         }
         return false;
     }

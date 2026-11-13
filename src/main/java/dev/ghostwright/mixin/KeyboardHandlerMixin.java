@@ -19,7 +19,7 @@ abstract class KeyboardHandlerMixin {
 
     @Inject(method = "keyPress", at = @At("HEAD"), cancellable = true)
     private void ghostwright$operations(long window, int action, KeyEvent event, CallbackInfo ci) {
-        if (window == minecraft.getWindow().handle() && action == InputConstants.PRESS && Ghostwright.openOperations(event))
+        if (window == minecraft.getWindow().handle() && action == InputConstants.PRESS && Ghostwright.openOperationsOnKey(event))
             ci.cancel();
     }
 }

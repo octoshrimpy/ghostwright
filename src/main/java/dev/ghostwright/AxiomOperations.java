@@ -24,6 +24,9 @@ import net.minecraft.world.level.block.state.BlockState;
 public final class AxiomOperations {
     private AxiomOperations() {}
 
+    private static final int UNKNOWN_BYTES = 0;
+    private static final int ESTIMATED_BYTES_PER_SNAPSHOT_CELL = 24;
+
     private static boolean broken;
 
     /** A ghost discard, carried through Axiom's undo stack but never through its world-write path. */
@@ -35,7 +38,7 @@ public final class AxiomOperations {
      */
     public static void redirect(BlockBuffer buffer) {
         try {
-            redirect0(buffer);
+            redirectToGhostLayer(buffer);
         } catch (LinkageError exception) {
             if (!broken) Ghostwright.LOG.warn("Axiom BlockBuffer API changed; ghost edits are dropped", exception);
             broken = true;
@@ -44,49 +47,67 @@ public final class AxiomOperations {
         }
     }
 
-    private static void redirect0(BlockBuffer buffer) {
-        Minecraft mc = Minecraft.getInstance();
-        ClientLevel level = mc.level;
+    private static void redirectToGhostLayer(BlockBuffer buffer) {
+        Minecraft minecraft = Minecraft.getInstance();
+        ClientLevel level = minecraft.level;
         if (level == null) return;
-        GhostLayer.ensureLoaded(mc);
-        IntArrayList xyz = new IntArrayList();
+        GhostLayer.ensureLoaded(minecraft);
+        IntArrayList coordinates = new IntArrayList(); // x, y, z per edited block
         ArrayList<String> states = new ArrayList<>();
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        BlockPos.MutableBlockPos scratchPosition = new BlockPos.MutableBlockPos();
         buffer.forEach((blockX, blockY, blockZ, state) -> {
             if (state == BlockBuffer.EMPTY_STATE) return;
-            xyz.add(blockX); xyz.add(blockY); xyz.add(blockZ);
-            states.add(GhostLayer.edit(level, BlockPos.asLong(blockX, blockY, blockZ), pos.set(blockX, blockY, blockZ), state));
+            coordinates.add(blockX);
+            coordinates.add(blockY);
+            coordinates.add(blockZ);
+            states.add(GhostLayer.edit(level, BlockPos.asLong(blockX, blockY, blockZ), scratchPosition.set(blockX, blockY, blockZ), state));
         });
-        GhostLayer.blueprint(mc, xyz.toIntArray(), states.toArray(String[]::new));
+        GhostLayer.blueprint(minecraft, coordinates.toIntArray(), states.toArray(String[]::new));
     }
 
     /** The history push applies the ghost state. */
-    static void pushBlocks(List<BlockPos> at, List<BlockState> before, List<BlockState> after, String description) {
+    static void pushBlocks(List<BlockPos> positions, List<BlockState> before, List<BlockState> after, String description) {
         BlockBuffer forwards = new BlockBuffer(), backwards = new BlockBuffer();
-        for (int index = 0; index < at.size(); index++) {
-            BlockPos pos = at.get(index);
-            forwards.set(pos.getX(), pos.getY(), pos.getZ(), after.get(index));
-            backwards.set(pos.getX(), pos.getY(), pos.getZ(), before.get(index));
+        for (int index = 0; index < positions.size(); index++) {
+            BlockPos position = positions.get(index);
+            forwards.set(position.getX(), position.getY(), position.getZ(), after.get(index));
+            backwards.set(position.getX(), position.getY(), position.getZ(), before.get(index));
         }
-        Dispatcher.push(new HistoryEntry<BlockOrBiomeBuffer>(forwards, backwards, at.getFirst().immutable(),
-            description, 0, HistoryEntry.MODIFIER_CAN_BE_UNDONE_INGAME, null));
+        Dispatcher.push(new HistoryEntry<BlockOrBiomeBuffer>(forwards, backwards, positions.getFirst().immutable(),
+            description, UNKNOWN_BYTES, HistoryEntry.MODIFIER_CAN_BE_UNDONE_INGAME, null));
     }
 
     static void pushDiscard(Long2ObjectOpenHashMap<BlockState> snapshot, BlockPos center, String description) {
         Dispatcher.push(new HistoryEntry<BlockOrBiomeBuffer>(new Change(snapshot, true), new Change(snapshot, false),
-            center, description, snapshot.size() * 24, HistoryEntry.MODIFIER_CAN_BE_UNDONE_INGAME, null));
+            center, description, snapshot.size() * ESTIMATED_BYTES_PER_SNAPSHOT_CELL, HistoryEntry.MODIFIER_CAN_BE_UNDONE_INGAME, null));
     }
 
     /** Whether Axiom's editor has a text field focused. */
-    static boolean typing() { return EditorUI.isEnabled() && EditorUI.getIO().getWantTextInput(); }
+    static boolean typing() {
+        return EditorUI.isEnabled() && EditorUI.getIO().getWantTextInput();
+    }
+
+    /** A history slot as Axiom lists it; {@code index} is the raw slot, which differs from {@code data.position()}. */
+    private record HistoryRow(int index, Dispatcher.HistoryData data) {}
+
+    /** Every real (non-selection) history slot, ghost or not. */
+    private static List<HistoryRow> historyRows() {
+        List<HistoryRow> rows = new ArrayList<>();
+        for (int index = 0; index < Dispatcher.getHistoryDataCount(); index++) {
+            Dispatcher.HistoryData data = Dispatcher.getHistoryData(index);
+            if (data != null && !data.isActiveSelection()) rows.add(new HistoryRow(index, data));
+        }
+        return rows;
+    }
+
+    private static List<HistoryRow> ghostRows() {
+        return historyRows().stream().filter(row -> isGhost(row.data)).toList();
+    }
 
     public static List<Recent> recent() {
         if (!GhostMode.active()) return List.of();
         ArrayList<Recent> result = new ArrayList<>();
-        for (int raw = 0; raw < Dispatcher.getHistoryDataCount(); raw++) {
-            Dispatcher.HistoryData data = Dispatcher.getHistoryData(raw);
-            if (isGhost(data)) result.add(new Recent(raw, data.entry(), data.entry().description()));
-        }
+        for (HistoryRow row : ghostRows()) result.add(new Recent(row.index, row.data.entry(), row.data.entry().description()));
         Collections.reverse(result);
         return List.copyOf(result);
     }
@@ -101,24 +122,28 @@ public final class AxiomOperations {
         if (!GhostMode.active()) return -1;
         int applied = Dispatcher.getHistoryPosition(false);
         if (applied < 0) return -1;
-        for (int raw = 0; raw < Dispatcher.getHistoryDataCount(); raw++) {
-            Dispatcher.HistoryData data = Dispatcher.getHistoryData(raw);
-            if (data != null && !data.isActiveSelection() && data.position() == applied) return raw;
-        }
+        for (HistoryRow row : historyRows()) if (row.data.position() == applied) return row.index;
         return applied;
     }
-    public static boolean canUndo() { return GhostMode.active() && Dispatcher.getHistoryPosition(false) >= 0; }
+
+    public static boolean canUndo() {
+        return GhostMode.active() && Dispatcher.getHistoryPosition(false) >= 0;
+    }
+
     public static boolean canRedo() {
         if (!GhostMode.active()) return false;
         int position = Dispatcher.getHistoryPosition(false);
-        for (int raw = 0; raw < Dispatcher.getHistoryDataCount(); raw++) {
-            Dispatcher.HistoryData data = Dispatcher.getHistoryData(raw);
-            if (isGhost(data) && data.position() > position) return true;
-        }
+        for (HistoryRow row : ghostRows()) if (row.data.position() > position) return true;
         return false;
     }
-    public static void undo() { if (canUndo()) Dispatcher.setHistoryPosition(Dispatcher.getHistoryPosition(false) - 1); }
-    public static void redo() { if (canRedo()) Dispatcher.setHistoryPosition(Dispatcher.getHistoryPosition(false) + 1); }
+
+    public static void undo() {
+        if (canUndo()) Dispatcher.setHistoryPosition(Dispatcher.getHistoryPosition(false) - 1);
+    }
+
+    public static void redo() {
+        if (canRedo()) Dispatcher.setHistoryPosition(Dispatcher.getHistoryPosition(false) + 1);
+    }
 
     public static void undoFrom(int historyIndex) {
         if (!GhostMode.active() || historyIndex < 0 || historyIndex >= Dispatcher.getHistoryDataCount()) return;
@@ -134,6 +159,7 @@ public final class AxiomOperations {
         return isGhost(data) && data.entry() == recent.entry()
             && data.position() <= Dispatcher.getHistoryPosition(false);
     }
+
     public static void edit(Recent recent) {
         if (!canEdit(recent)) return;
         ChunkedBooleanRegion region = new ChunkedBooleanRegion();
@@ -157,8 +183,13 @@ public final class AxiomOperations {
     }
 
     /** An Axiom import/paste is only a floating preview until pasted; pasting routes it through the ghost layer. */
-    public static boolean canConvert() { return GhostMode.active() && Placement.INSTANCE.isPlacing(); }
-    public static void convert() { if (canConvert()) Placement.INSTANCE.pastePlacement(); }
+    public static boolean canConvert() {
+        return GhostMode.active() && Placement.INSTANCE.isPlacing();
+    }
+
+    public static void convert() {
+        if (canConvert()) Placement.INSTANCE.pastePlacement();
+    }
 
     public static void openEditor() {
         if (GhostMode.active()) EditorUI.enable();
