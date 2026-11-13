@@ -61,8 +61,8 @@ public final class DeletionRenderer {
     private static final int ALPHA_SHIFT = 24;
     private static final int RGB_MASK = 0xFFFFFF;
     private static final int DELETED_ALPHA = 0x20 << ALPHA_SHIFT;
-    /** Box over a real block that is the right block in the wrong state (facing, half, ...): fix it rather than replace it. */
-    private static final int WRONG_STATE_RGB = 0xFFE020;
+    /** Thickness of the edge bars drawn for the wrong-state frame. */
+    private static final float FRAME_EDGE = 0.05f;
     private static final int FULL_BRIGHT = 0xF000F0; // ponytail: ghosts ignore world light; sampling level light per quad is the upgrade
     private static final float PAD = 0.004f;    // keep lines off the block faces
     private static final float LIFT = 0.002f;    // blocks each face moves out along its own normal
@@ -388,10 +388,15 @@ public final class DeletionRenderer {
         if (deletion || replacesRealBlock && outlines) {
             // quad() emits both windings and the box shows front+back faces: ~4 alpha layers stack, so keep this low.
             // A replacement gets the same red box as a deletion, read as "remove this, then place the ghost";
-            // the right block in the wrong state gets yellow instead.
+            // the right block in the wrong state (facing, half, ...) gets its own color, and optionally a frame
+            // instead of a box so it differs by shape too, not only by color.
             boolean wrongStateOnly = !deletion && real.getBlock() == ghost.getBlock();
-            int outlineColor = DELETED_ALPHA | (wrongStateOnly ? WRONG_STATE_RGB : Config.INSTANCE.outlineColor & RGB_MASK);
-            emitPaddedBox(builders[BOX_LAYER], outlineColor, blockX, blockY, blockZ);
+            if (wrongStateOnly && Config.INSTANCE.wrongStateAsFrame) {
+                emitPaddedFrame(builders[BOX_LAYER], Config.INSTANCE.wrongStateColor, blockX, blockY, blockZ);
+            } else {
+                int rgb = wrongStateOnly ? Config.INSTANCE.wrongStateColor : Config.INSTANCE.outlineColor;
+                emitPaddedBox(builders[BOX_LAYER], DELETED_ALPHA | rgb & RGB_MASK, blockX, blockY, blockZ);
+            }
         }
         if (deletion) return;
         if (ghost.getBlock() instanceof AbstractChestBlock<?>) {
@@ -444,6 +449,20 @@ public final class DeletionRenderer {
 
     private static void emitPaddedBox(VertexConsumer consumer, int color, float blockX, float blockY, float blockZ) {
         emitFilled(consumer, color, blockX - PAD, blockY - PAD, blockZ - PAD, blockX + 1 + PAD, blockY + 1 + PAD, blockZ + 1 + PAD);
+    }
+
+    /** The twelve edges of the block as thin bars, each a small filled box. */
+    private static void emitPaddedFrame(VertexConsumer consumer, int color, float blockX, float blockY, float blockZ) {
+        float low = -PAD, high = 1 + PAD, inner = high - FRAME_EDGE;
+        float[] edgeStarts = {low, inner};
+        for (float first : edgeStarts) for (float second : edgeStarts) {
+            emitFilled(consumer, color, blockX + low, blockY + first, blockZ + second,
+                blockX + high, blockY + first + FRAME_EDGE, blockZ + second + FRAME_EDGE); // along X
+            emitFilled(consumer, color, blockX + first, blockY + low, blockZ + second,
+                blockX + first + FRAME_EDGE, blockY + high, blockZ + second + FRAME_EDGE); // along Y
+            emitFilled(consumer, color, blockX + first, blockY + second, blockZ + low,
+                blockX + first + FRAME_EDGE, blockY + second + FRAME_EDGE, blockZ + high); // along Z
+        }
     }
 
     static void emitFilled(VertexConsumer consumer, int color, float x0, float y0, float z0, float x1, float y1, float z1) {

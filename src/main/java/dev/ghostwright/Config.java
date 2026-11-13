@@ -65,6 +65,9 @@ public final class Config {
     // Deletion outlines
     public boolean showDeletionOutlines = true;
     public int outlineColor = 0xFFFF2020; // ARGB
+    // The right block in the wrong state (facing, half, ...)
+    public int wrongStateColor = 0xFFFFE020; // ARGB; the box uses only the RGB, the frame the full ARGB
+    public boolean wrongStateAsFrame = false; // shape cue, for when the colors are hard to tell apart
     public int outlineDistance = 96;
     public int ghostOpacity = 0x90; // alpha of placed ghost blocks, 0-255
     public int maxBoxes = 4096;
@@ -225,6 +228,9 @@ public final class Config {
             .option(tick("outlines_show", config -> config.showDeletionOutlines, (config, value) -> config.showDeletionOutlines = value))
             .option(option("color", config -> new Color(config.outlineColor, true), (config, value) -> config.outlineColor = value.getRGB())
                 .controller(option -> ColorControllerBuilder.create(option).allowAlpha(true)).build())
+            .option(option("wrong_state_color", config -> new Color(config.wrongStateColor, true), (config, value) -> config.wrongStateColor = value.getRGB())
+                .controller(option -> ColorControllerBuilder.create(option).allowAlpha(true)).build())
+            .option(tick("wrong_state_frame", config -> config.wrongStateAsFrame, (config, value) -> config.wrongStateAsFrame = value))
             .option(intSlider("distance", config -> config.outlineDistance, (config, value) -> config.outlineDistance = value,
                 MIN_OUTLINE_DISTANCE, MAX_OUTLINE_DISTANCE, OUTLINE_DISTANCE_STEP))
             .option(intSlider("max_boxes", config -> config.maxBoxes, (config, value) -> config.maxBoxes = value,
