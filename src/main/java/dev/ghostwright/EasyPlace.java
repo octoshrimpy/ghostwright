@@ -14,7 +14,10 @@ import net.minecraft.core.Direction;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.block.Block;
@@ -83,23 +86,60 @@ public final class EasyPlace {
 
     private static final Map<BlockPos, Fixup> fixups = new LinkedHashMap<>();
 
-    /** True when this right-click was handled here and vanilla's use must not also run. */
+    /**
+     * True when this right-click was handled here and vanilla's use must not also run. With easy place on, a held
+     * block only goes where a ghost of it shows: the needed block is brought to hand from the inventory, and a click
+     * that would put a block anywhere else is swallowed.
+     */
     public static boolean tryPlace(Minecraft mc) {
         LocalPlayer player = mc.player;
         if (!canTryPlace(mc, player)) return false;
+        BlockPos target = firstGhostTarget(mc, player);
+        if (target == null) return holdsBlockItem(player) && !opensMenu(mc, player);
+        BlockState ghost = GhostLayer.ghostAt(target.asLong());
+        InteractionHand hand = handHolding(player, ghost);
+        if (hand == null && bringToHand(mc, player, ghost.getBlock().asItem())) hand = InteractionHand.MAIN_HAND;
+        if (hand == null) return holdsBlockItem(player);
+        ItemStack stack = player.getItemInHand(hand);
+        Placement placement = solve(player, hand, stack, target, ghost);
+        if (placement == null) return true;
+        InteractionResult result = useWithRotation(mc, player, hand, placement);
+        if (result.consumesAction()) {
+            swing(player, hand, stack, result);
+            if (fixupRuleFor(ghost) != null) fixups.put(target, new Fixup(ghost));
+        }
+        return true;
+    }
+
+    private static boolean holdsBlockItem(LocalPlayer player) {
+        for (InteractionHand hand : InteractionHand.values())
+            if (player.getItemInHand(hand).getItem() instanceof BlockItem) return true;
+        return false;
+    }
+
+    /** Chests, furnaces and the like still open with a block in hand, as vanilla does unless sneaking. */
+    private static boolean opensMenu(Minecraft mc, LocalPlayer player) {
+        if (player.isSecondaryUseActive() || !(mc.hitResult instanceof BlockHitResult blockHit) || blockHit.getType() != HitResult.Type.BLOCK) return false;
+        return mc.level.getBlockState(blockHit.getBlockPos()).getMenuProvider(mc.level, blockHit.getBlockPos()) != null;
+    }
+
+    private static InteractionHand handHolding(LocalPlayer player, BlockState ghost) {
+        Item needed = ghost.getBlock().asItem();
         for (InteractionHand hand : InteractionHand.values()) {
-            ItemStack stack = player.getItemInHand(hand);
-            if (!(stack.getItem() instanceof BlockItem blockItem)) continue;
-            BlockPos target = firstGhostTarget(mc, player, blockItem.getBlock());
-            if (target == null) continue;
-            BlockState ghost = GhostLayer.ghostAt(target.asLong());
-            Placement placement = solve(player, hand, stack, target, ghost);
-            if (placement == null) continue;
-            InteractionResult result = useWithRotation(mc, player, hand, placement);
-            if (result.consumesAction()) {
-                swing(player, hand, stack, result);
-                if (fixupRuleFor(ghost) != null) fixups.put(target, new Fixup(ghost));
-            }
+            Item held = player.getItemInHand(hand).getItem();
+            if (held instanceof BlockItem && held == needed) return hand;
+        }
+        return null;
+    }
+
+    /** Selects the hotbar slot holding the item, or swaps it from the inventory into the selected slot. */
+    private static boolean bringToHand(Minecraft mc, LocalPlayer player, Item needed) {
+        if (!(needed instanceof BlockItem)) return false;
+        Inventory inventory = player.getInventory();
+        for (int slot = 0; slot < Inventory.INVENTORY_SIZE; slot++) {
+            if (!inventory.getItem(slot).is(needed)) continue;
+            if (Inventory.isHotbarSlot(slot)) inventory.setSelectedSlot(slot); // useItemOn sends the new carried slot first
+            else mc.gameMode.handleContainerInput(player.inventoryMenu.containerId, slot, inventory.getSelectedSlot(), ContainerInput.SWAP, player);
             return true;
         }
         return false;
@@ -111,7 +151,7 @@ public final class EasyPlace {
     }
 
     /** Walks the look ray voxel by voxel up to reach, stopping at the block vanilla would have hit. */
-    private static BlockPos firstGhostTarget(Minecraft mc, LocalPlayer player, Block heldBlock) {
+    private static BlockPos firstGhostTarget(Minecraft mc, LocalPlayer player) {
         Vec3 eye = player.getEyePosition();
         Vec3 look = player.getViewVector(1f);
         double reach = player.blockInteractionRange();
@@ -128,7 +168,7 @@ public final class EasyPlace {
         double nextZ = rayFirstCrossing(eye.z, voxelZ, stepZ, deltaZ);
         for (int step = 0; step < MAX_RAY_STEPS; step++) {
             BlockPos pos = new BlockPos(voxelX, voxelY, voxelZ);
-            if (isPlaceableGhost(mc.level, pos, heldBlock)) return pos;
+            if (isPlaceableGhost(mc.level, pos)) return pos;
             if (pos.equals(lastPos)) return null;
             double nearest = Math.min(nextX, Math.min(nextY, nextZ));
             if (nearest > reach) return null;
@@ -148,10 +188,10 @@ public final class EasyPlace {
         return (step > 0 ? voxel + 1 - origin : origin - voxel) * delta;
     }
 
-    private static boolean isPlaceableGhost(ClientLevel level, BlockPos pos, Block heldBlock) {
+    private static boolean isPlaceableGhost(ClientLevel level, BlockPos pos) {
         long packed = pos.asLong();
         BlockState ghost = GhostLayer.ghostAt(packed);
-        if (ghost == null || !LayerView.shows(packed) || ghost.isAir() || ghost.getBlock() != heldBlock || isSecondHalf(ghost)) return false;
+        if (ghost == null || !LayerView.shows(packed) || ghost.isAir() || isSecondHalf(ghost)) return false;
         BlockState real = GhostLayer.realState(level, pos, packed);
         return ghost != real && real.canBeReplaced();
     }
