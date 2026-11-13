@@ -313,15 +313,21 @@ public final class DeletionRenderer {
             BlockState real = GhostLayer.realState(level, cursor, packed);
             if (real == ghost) continue; // real world already matches
             float blockX = cursor.getX() - anchorX, blockY = cursor.getY() - anchorY, blockZ = cursor.getZ() - anchorZ;
-            if (deletion) {
-                // quad() emits both windings and the box shows front+back faces: ~4 alpha layers stack, so keep this low
+            boolean replacesRealBlock = !real.isAir();
+            if (deletion || replacesRealBlock && outlines) {
+                // quad() emits both windings and the box shows front+back faces: ~4 alpha layers stack, so keep this low.
+                // A replacement gets the same red box as a deletion, read as "remove this, then place the ghost".
                 color = DELETED_ALPHA | outlineColor & 0xFFFFFF;
                 emitFilled(bb, blockX - PAD, blockY - PAD, blockZ - PAD, blockX + 1 + PAD, blockY + 1 + PAD, blockZ + 1 + PAD);
             }
-            else if (ghost.getBlock() instanceof AbstractChestBlock<?>) bakeChest(chestBuilder, ghost, blockX, blockY, blockZ);
+            if (deletion) {
+                boxes++;
+                continue;
+            }
+            if (ghost.getBlock() instanceof AbstractChestBlock<?>) bakeChest(chestBuilder, ghost, blockX, blockY, blockZ);
             else {
                 blockQuads = 0;
-                inflate = !real.isAir();
+                inflate = replacesRealBlock;
                 if (blockRenderer == null) blockRenderer = new ModelBlockRenderer(false, true, Minecraft.getInstance().getBlockColors());
                 // Exact BlockState model; face culling checks the real world only, so touching ghosts both draw their shared faces.
                 blockRenderer.tesselateBlock(BLOCK_OUT, blockX, blockY, blockZ, level, cursor, ghost, models.get(ghost), ghost.getSeed(cursor));
