@@ -1,4 +1,9 @@
-package dev.ghostwright;
+package dev.ghostwright.axiom;
+
+import dev.ghostwright.Ghostwright;
+import dev.ghostwright.MixinPlugin;
+
+import dev.ghostwright.GhostOperations;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -35,7 +40,7 @@ public final class AxiomBridge {
     private static List<ClientFlag> clientFlags = List.of();
     private static Method editorIsEnabled, editorDisable, sendPendingUpdates;
 
-    static void init() {
+    public static void init() {
         if (!GhostOperations.AXIOM) return; // every feature flag stays off
         List<String> missing = new ArrayList<>();
         historyIsolation = resolveHistory(missing);
@@ -143,7 +148,7 @@ public final class AxiomBridge {
      *
      * @return false (nothing changed) when the internals are missing or anything fails
      */
-    static boolean stashHistory() {
+    public static boolean stashHistory() {
         if (!historyIsolation || parkedHistory != null) return historyIsolation;
         try {
             Object selectionHistory = selectionHistoryField.get(null);
@@ -171,7 +176,7 @@ public final class AxiomBridge {
     }
 
     /** Put the real history back exactly as it was (buffers before identifiers, so no disk write sees the ghost one). */
-    static void restoreHistory() {
+    public static void restoreHistory() {
         ParkedHistory parked = parkedHistory;
         if (parked == null) return;
         parkedHistory = null;
@@ -195,7 +200,7 @@ public final class AxiomBridge {
     }
 
     /** Drop only the current ghost world's history when changing dimensions; the parked real history stays intact. */
-    static void clearGhostHistory() {
+    public static void clearGhostHistory() {
         if (parkedHistory == null) return;
         try {
             historyBufferClear.invoke(historyField.get(null));
@@ -212,7 +217,7 @@ public final class AxiomBridge {
     private static Object savedPermissions;
     private static List<SavedFlag> savedFlags = List.of();
 
-    static void grant() {
+    public static void grant() {
         if (serverConfigInjection) {
             try {
                 if (serverConfigField.get(null) == null) {
@@ -255,7 +260,7 @@ public final class AxiomBridge {
      * Close the editor while ghost mode is still active, then flush Axiom's queued updates (game mode, fly speed,
      * creative slots) into the cancelled send / firewall so nothing is left to leak after exit.
      */
-    static void closeEditor() {
+    public static void closeEditor() {
         if (!editorClose) return;
         try {
             if ((boolean) editorIsEnabled.invoke(null)) editorDisable.invoke(null);
@@ -265,7 +270,7 @@ public final class AxiomBridge {
         }
     }
 
-    static void revoke() {
+    public static void revoke() {
         try {
             if (injectedConfig) serverConfigField.set(null, null);
             if (swappedPermissions) permissionsField.set(null, savedPermissions);

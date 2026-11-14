@@ -1,5 +1,7 @@
 package dev.ghostwright;
 
+import dev.ghostwright.config.Config;
+
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.PrintStream;

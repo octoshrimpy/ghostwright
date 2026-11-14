@@ -1,5 +1,15 @@
 package dev.ghostwright;
 
+import dev.ghostwright.coop.Link;
+import dev.ghostwright.coop.Session;
+
+import dev.ghostwright.axiom.AxiomBridge;
+import dev.ghostwright.axiom.AxiomOperations;
+import dev.ghostwright.config.Config;
+import dev.ghostwright.render.DeletionRenderer;
+import dev.ghostwright.ui.GhostOperationsScreen;
+import dev.ghostwright.ui.QuickSettingsBar;
+
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
@@ -30,7 +40,7 @@ public final class Ghostwright implements ClientModInitializer {
     private static KeyMapping toggleKey;
     private static KeyMapping showBlocksKey;
     private static KeyMapping materialsKey;
-    static KeyMapping quickSettings;
+    public static KeyMapping quickSettings;
 
     /** Runs before Axiom sees the shared default N key. Text fields keep their normal keyboard input. */
     public static boolean openOperationsOnKey(KeyEvent event) {

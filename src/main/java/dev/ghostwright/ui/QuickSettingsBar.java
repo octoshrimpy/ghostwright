@@ -1,4 +1,14 @@
-package dev.ghostwright;
+package dev.ghostwright.ui;
+
+import dev.ghostwright.GhostLayer;
+import dev.ghostwright.coop.Session;
+import dev.ghostwright.render.DeletionRenderer;
+import dev.ghostwright.render.LayerView;
+
+import dev.ghostwright.GhostMode;
+import dev.ghostwright.GhostOperations;
+import dev.ghostwright.Ghostwright;
+import dev.ghostwright.config.Config;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.moulberry.axiom.buildertools.BuilderToolManager;
@@ -65,7 +75,7 @@ public final class QuickSettingsBar {
         return active;
     }
 
-    static void init() {
+    public static void init() {
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("ghostwright", "quick_settings"), (graphics, tickCounter) -> draw(graphics));
     }
 
@@ -92,7 +102,7 @@ public final class QuickSettingsBar {
     }
 
     /** Frees the cursor on the press edge and grabs it on the release edge; never per tick, which would make the screen blink. */
-    static void tick(Minecraft mc) {
+    public static void tick(Minecraft mc) {
         boolean inWorld = mc.player != null && mc.level != null && mc.gui.screen() == null;
         boolean held = inWorld && wanted();
         if (held && !active && mc.mouseHandler.isMouseGrabbed()) {

@@ -1,5 +1,9 @@
 package dev.ghostwright;
 
+import dev.ghostwright.axiom.AxiomBridge;
+import dev.ghostwright.config.Config;
+import dev.ghostwright.coop.ParkedBody;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -123,7 +127,7 @@ public final class GhostMode {
     private static volatile boolean sendingBook;
 
     /** First writable-book slot of the real hotbar/offhand (the only slots the server accepts), held slot first; -1 if none. */
-    static int realBookSlot(LocalPlayer player) {
+    public static int realBookSlot(LocalPlayer player) {
         ItemStack[] stacks = realInventory(player);
         int held = active ? savedSlot : player.getInventory().getSelectedSlot();
         if (held < stacks.length && stacks[held].is(Items.WRITABLE_BOOK)) return held;

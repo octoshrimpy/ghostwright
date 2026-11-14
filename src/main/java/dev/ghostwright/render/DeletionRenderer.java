@@ -1,4 +1,10 @@
-package dev.ghostwright;
+package dev.ghostwright.render;
+
+import dev.ghostwright.AnchorGrid;
+import dev.ghostwright.GhostBook;
+import dev.ghostwright.GhostLayer;
+import dev.ghostwright.GhostMode;
+import dev.ghostwright.config.Config;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
@@ -143,7 +149,7 @@ public final class DeletionRenderer {
 
     private DeletionRenderer() {}
 
-    static Matrix4f view(Matrix4f out, Matrix4f rotation, float translateX, float translateY, float translateZ, boolean layered) {
+    public static Matrix4f view(Matrix4f out, Matrix4f rotation, float translateX, float translateY, float translateZ, boolean layered) {
         float scale = layered ? LAYER_SCALE : 1;
         return out.set(rotation).translate(translateX * scale, translateY * scale, translateZ * scale);
     }
@@ -163,7 +169,7 @@ public final class DeletionRenderer {
 
     // --- Dirty tracking ---
 
-    static void markDirty(long section) {
+    public static void markDirty(long section) {
         Mesh mesh = meshes.get(section);
         if (mesh == null) {
             mesh = new Mesh(section);
@@ -188,7 +194,7 @@ public final class DeletionRenderer {
         if (mesh != null) markMeshDirty(mesh);
     }
 
-    static void chunkLoaded(ClientLevel level, int chunkX, int chunkZ) {
+    public static void chunkLoaded(ClientLevel level, int chunkX, int chunkZ) {
         if (meshes.isEmpty()) return;
         for (int sectionY = level.getMinSectionY(); sectionY <= level.getMaxSectionY(); sectionY++) {
             Mesh mesh = meshes.get(SectionPos.asLong(chunkX, sectionY, chunkZ));
@@ -197,11 +203,11 @@ public final class DeletionRenderer {
     }
 
     /** Color changed: every mesh is stale. */
-    static void configChanged() {
+    public static void configChanged() {
         for (Mesh mesh : meshList) markMeshDirty(mesh);
     }
 
-    static void clear() {
+    public static void clear() {
         for (Mesh mesh : meshList) mesh.free();
         meshes.clear();
         meshList.clear();
@@ -465,7 +471,7 @@ public final class DeletionRenderer {
         }
     }
 
-    static void emitFilled(VertexConsumer consumer, int color, float x0, float y0, float z0, float x1, float y1, float z1) {
+    public static void emitFilled(VertexConsumer consumer, int color, float x0, float y0, float z0, float x1, float y1, float z1) {
         quad(consumer, color, x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0);
         quad(consumer, color, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1);
         quad(consumer, color, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1);

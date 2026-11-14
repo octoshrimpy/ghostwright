@@ -1,5 +1,7 @@
 package dev.ghostwright;
 
+import dev.ghostwright.mixin.DispatcherMixin;
+
 import java.util.List;
 import java.util.Set;
 import org.objectweb.asm.tree.AbstractInsnNode;
@@ -25,7 +27,7 @@ public final class MixinPlugin implements IMixinConfigPlugin {
     /** Every handler method in our mixins is named ghostwright$something. */
     private static final String HANDLER_NAME_MARKER = "ghostwright$";
 
-    static volatile boolean dispatcherHooked;
+    public static volatile boolean dispatcherHooked;
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {

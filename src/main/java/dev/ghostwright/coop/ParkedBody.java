@@ -1,4 +1,4 @@
-package dev.ghostwright;
+package dev.ghostwright.coop;
 
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -10,7 +10,7 @@ import net.minecraft.world.entity.LivingEntity;
  * Client-only stand-in for the real body while ghost mode is on: same skin, real gear, frozen in place.
  * Negative id + random UUID so it never collides with a server entity; not pickable, so it can't be targeted.
  */
-final class ParkedBody extends ClientOnlyPlayer {
+public final class ParkedBody extends ClientOnlyPlayer {
     private static int nextId = -0x6757_0000; // ponytail: counts down from here, wraps after ~2^31 spawns
 
     private ParkedBody(ClientLevel level, LocalPlayer player, LivingEntity gear) {
@@ -29,13 +29,13 @@ final class ParkedBody extends ClientOnlyPlayer {
     }
 
     /** Body at the player's position and pose, wearing gear's equipment (the player itself before the inventory swap). */
-    static ParkedBody spawn(ClientLevel level, LocalPlayer player, LivingEntity gear) {
+    public static ParkedBody spawn(ClientLevel level, LocalPlayer player, LivingEntity gear) {
         ParkedBody body = new ParkedBody(level, player, gear);
         level.addEntity(body);
         return body;
     }
 
-    void remove() {
+    public void remove() {
         if (level() instanceof ClientLevel clientLevel && clientLevel.getEntity(getId()) == this) clientLevel.removeEntity(getId(), Entity.RemovalReason.DISCARDED);
     }
 

@@ -1,4 +1,6 @@
-package dev.ghostwright;
+package dev.ghostwright.coop;
+
+import dev.ghostwright.Ghostwright;
 
 import java.io.IOException;
 import java.net.DatagramPacket;
@@ -16,7 +18,7 @@ import java.util.Collections;
 import net.minecraft.network.chat.Component;
 
 /** Finds our public UDP address: IPv4 through a STUN binding request, IPv6 from the local interfaces. */
-final class StunClient {
+public final class StunClient {
     record Server(String host, int port) {}
 
     // ponytail: hardcoded public STUN; make it config if Google ever drops it

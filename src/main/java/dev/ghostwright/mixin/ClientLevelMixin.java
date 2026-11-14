@@ -1,6 +1,8 @@
 package dev.ghostwright.mixin;
 
-import dev.ghostwright.DeletionRenderer;
+import dev.ghostwright.render.DeletionRenderer;
+
+import dev.ghostwright.render.DeletionRenderer;
 import dev.ghostwright.GhostLayer;
 import dev.ghostwright.GhostMode;
 import net.minecraft.client.multiplayer.ClientLevel;

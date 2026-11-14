@@ -1,4 +1,9 @@
-package dev.ghostwright;
+package dev.ghostwright.coop;
+
+import dev.ghostwright.Ghostwright;
+import dev.ghostwright.coop.Link;
+
+import dev.ghostwright.coop.Session;
 
 import java.io.IOException;
 import java.net.DatagramPacket;
@@ -13,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.network.chat.Component;
 
 /** Both sides call {@link #start} at about the same time: ping the peer, answer theirs; the first pong becomes a Session. */
-final class HolePunch {
+public final class HolePunch {
     private static final long PUNCH_DURATION_NANOS = 15_000_000_000L;
     private static final int RECEIVE_TIMEOUT_MILLIS = 250;
     private static final int RECEIVE_BUFFER_SIZE = 32;

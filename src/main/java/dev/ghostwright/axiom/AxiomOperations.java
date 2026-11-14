@@ -1,4 +1,9 @@
-package dev.ghostwright;
+package dev.ghostwright.axiom;
+
+import dev.ghostwright.GhostMode;
+
+import dev.ghostwright.GhostLayer;
+import dev.ghostwright.Ghostwright;
 
 import com.moulberry.axiom.clipboard.Placement;
 import com.moulberry.axiom.clipboard.Selection;
@@ -69,7 +74,7 @@ public final class AxiomOperations {
     }
 
     /** The history push applies the ghost state. */
-    static void pushBlocks(List<BlockPos> positions, List<BlockState> before, List<BlockState> after, String description) {
+    public static void pushBlocks(List<BlockPos> positions, List<BlockState> before, List<BlockState> after, String description) {
         BlockBuffer forwards = new BlockBuffer(), backwards = new BlockBuffer();
         for (int index = 0; index < positions.size(); index++) {
             BlockPos position = positions.get(index);
@@ -80,19 +85,19 @@ public final class AxiomOperations {
             description, UNKNOWN_BYTES, HistoryEntry.MODIFIER_CAN_BE_UNDONE_INGAME, null));
     }
 
-    static void pushDiscard(Long2ObjectOpenHashMap<BlockState> snapshot, BlockPos center, String description) {
+    public static void pushDiscard(Long2ObjectOpenHashMap<BlockState> snapshot, BlockPos center, String description) {
         Dispatcher.push(new HistoryEntry<BlockOrBiomeBuffer>(new Change(snapshot, true), new Change(snapshot, false),
             center, description, snapshot.size() * ESTIMATED_BYTES_PER_SNAPSHOT_CELL, HistoryEntry.MODIFIER_CAN_BE_UNDONE_INGAME, null));
     }
 
     /** The history push runs {@code redo}; undo and redo then replay the actions through the Dispatcher mixin. */
-    static void pushEntityChange(Runnable undo, Runnable redo, BlockPos center, String description) {
+    public static void pushEntityChange(Runnable undo, Runnable redo, BlockPos center, String description) {
         Dispatcher.push(new HistoryEntry<BlockOrBiomeBuffer>(new EntityChange(redo), new EntityChange(undo),
             center, description, UNKNOWN_BYTES, HistoryEntry.MODIFIER_CAN_BE_UNDONE_INGAME, null));
     }
 
     /** Whether Axiom's editor has a text field focused. */
-    static boolean typing() {
+    public static boolean typing() {
         return EditorUI.isEnabled() && EditorUI.getIO().getWantTextInput();
     }
 

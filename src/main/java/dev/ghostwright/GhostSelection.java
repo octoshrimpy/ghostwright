@@ -1,5 +1,9 @@
 package dev.ghostwright;
 
+import dev.ghostwright.render.BakedLayer;
+import dev.ghostwright.render.DeletionRenderer;
+import dev.ghostwright.render.SectionedCells;
+
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
@@ -23,7 +27,7 @@ import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 
 /** Box selection of ghost cells in the active slot (the book-export wand). Client-only, nothing is sent. */
-final class GhostSelection {
+public final class GhostSelection {
     static final double REACH = 256;
 
     // ponytail: only this many selected cells are tinted (the selection itself is unbounded); chunk into per-section meshes to lift it
@@ -75,12 +79,12 @@ final class GhostSelection {
 
     private GhostSelection() {}
 
-    static int size() { return selected.size(); }
-    static boolean hasBox() { return firstCorner != null && secondCorner != null; }
-    static boolean any() { return firstCorner != null || secondCorner != null || !selected.isEmpty(); }
+    public static int size() { return selected.size(); }
+    public static boolean hasBox() { return firstCorner != null && secondCorner != null; }
+    public static boolean any() { return firstCorner != null || secondCorner != null || !selected.isEmpty(); }
     static LongOpenHashSet cells() { return selected; }
 
-    static void clear() {
+    public static void clear() {
         selected.clear();
         firstCorner = secondCorner = null;
         version++;
@@ -115,7 +119,7 @@ final class GhostSelection {
     }
 
     /** Add (or remove) every ghost cell inside the box; returns how many changed. */
-    static int box(boolean add) {
+    public static int box(boolean add) {
         if (!hasBox()) return 0;
         int changed = apply(GhostLayer.bySection, firstCorner, secondCorner, add, selected);
         version++;
@@ -136,7 +140,7 @@ final class GhostSelection {
     }
 
     /** Drop selected cells that are no ghost change: gone from the slot, or identical to the server block. */
-    static int trim(Minecraft mc) {
+    public static int trim(Minecraft mc) {
         int removed = 0;
         for (var iterator = selected.iterator(); iterator.hasNext(); ) {
             long packed = iterator.nextLong();

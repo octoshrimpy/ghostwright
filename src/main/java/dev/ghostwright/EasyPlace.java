@@ -1,5 +1,8 @@
 package dev.ghostwright;
 
+import dev.ghostwright.config.Config;
+import dev.ghostwright.render.LayerView;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;

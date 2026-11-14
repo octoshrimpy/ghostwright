@@ -1,13 +1,16 @@
 package dev.ghostwright.mixin;
 
+import dev.ghostwright.axiom.AxiomBridge;
+import dev.ghostwright.axiom.AxiomOperations;
+
 import com.moulberry.axiom.world_modification.BiomeBuffer;
 import com.moulberry.axiom.world_modification.BlockBuffer;
 import com.moulberry.axiom.world_modification.BlockOrBiomeBuffer;
 import com.moulberry.axiom.world_modification.ChunkDataConsumer;
 import com.moulberry.axiom.world_modification.Dispatcher;
 import com.moulberry.axiom.world_modification.EntityDataConsumer;
-import dev.ghostwright.AxiomBridge;
-import dev.ghostwright.AxiomOperations;
+import dev.ghostwright.axiom.AxiomBridge;
+import dev.ghostwright.axiom.AxiomOperations;
 import dev.ghostwright.GhostLayer;
 import dev.ghostwright.GhostMode;
 import dev.ghostwright.LocalChunkData;
@@ -26,7 +29,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * simply matches nothing (no signature-mismatch error), and MixinPlugin skips the whole mixin if Dispatcher is gone.
  */
 @Mixin(value = Dispatcher.class, remap = false)
-abstract class DispatcherMixin {
+public abstract class DispatcherMixin {
     /** Ghost metadata changes share Axiom's isolated undo stack, but never go through its world-write path. */
     @Inject(method = "apply(Lcom/moulberry/axiom/world_modification/BlockOrBiomeBuffer;Z)V", at = @At("HEAD"), cancellable = true, require = 0)
     private static void ghostwright$change(BlockOrBiomeBuffer buffer, boolean select, CallbackInfo ci) {

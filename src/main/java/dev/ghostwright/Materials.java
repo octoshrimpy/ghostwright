@@ -1,5 +1,8 @@
 package dev.ghostwright;
 
+import dev.ghostwright.config.Config;
+import dev.ghostwright.render.LayerView;
+
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2IntLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
@@ -21,7 +24,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
 
 /** Hold-to-show HUD list (the materials key, M by default) of the items the current ghost layer still needs, against the real inventory. */
-final class Materials {
+public final class Materials {
     record Row(Item item, int need, int have) {}
 
     static KeyMapping key;

@@ -1,4 +1,10 @@
-package dev.ghostwright;
+package dev.ghostwright.coop;
+
+import dev.ghostwright.GhostBook;
+import dev.ghostwright.GhostLayer;
+import dev.ghostwright.Ghostwright;
+import dev.ghostwright.config.Config;
+import dev.ghostwright.coop.HolePunch;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -59,7 +65,7 @@ import net.minecraft.network.chat.Component;
  * An address is only ever whispered to the player named on the [Accept] line, sealed to the key from that invite.
  * All maps are main-thread only.
  */
-final class Link {
+public final class Link {
     private static final Pattern CHAT_PAYLOAD = Pattern.compile("gw2[.-]([A-Za-z0-9_-]{40,})"); // accepts both "." and "-" after gw2
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final LinkedHashSet<String> recentPayloads = new LinkedHashSet<>(); // payloads already handled
@@ -108,7 +114,7 @@ final class Link {
     private static final Map<String, Offer> offers = new HashMap<>();           // random local id -> invite we could accept
     private static final Map<String, Waiting> waiting = new HashMap<>();        // lowercase inviter -> accepted, awaiting C
 
-    static void register(CommandDispatcher<FabricClientCommandSource> dispatcher) {
+    public static void register(CommandDispatcher<FabricClientCommandSource> dispatcher) {
         dispatcher.register(ClientCommands.literal("ghostwright")
             .then(ClientCommands.literal("invite").then(ClientCommands.argument("player", StringArgumentType.word())
                 .executes(context -> { invite(StringArgumentType.getString(context, "player")); return 1; })))
@@ -129,7 +135,7 @@ final class Link {
     }
 
     /** Disconnect: invites name players on the server we just left. */
-    static void reset() {
+    public static void reset() {
         outgoing.clear();
         offers.clear();
         waiting.values().forEach(waitingLink -> waitingLink.socket.close());
@@ -140,7 +146,7 @@ final class Link {
     // ---- chat rendezvous ----
 
     /** Returns true to hide the message (it was one of ours). {@code verified}: the sender the server attested, if any. */
-    static boolean onChat(Component text, String verified) {
+    public static boolean onChat(Component text, String verified) {
         String chatText = text.getString();
         Matcher matcher = CHAT_PAYLOAD.matcher(chatText);
         if (!matcher.find()) return false;
@@ -442,7 +448,7 @@ final class Link {
         say(Component.literal("Link error: " + exception.getMessage()));
     }
 
-    static void say(Component message) {
+    public static void say(Component message) {
         Minecraft mc = Minecraft.getInstance();
         mc.execute(() -> { if (mc.player != null) mc.player.sendSystemMessage(message); });
     }

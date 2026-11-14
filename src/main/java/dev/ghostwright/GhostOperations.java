@@ -1,5 +1,7 @@
 package dev.ghostwright;
 
+import dev.ghostwright.axiom.AxiomOperations;
+
 import java.util.List;
 
 /** Operations menu backend: Axiom's isolated history when installed, {@link LocalHistory} otherwise. */
@@ -7,7 +9,7 @@ public final class GhostOperations {
     private GhostOperations() {}
 
     /** Axiom-typed code lives in {@link AxiomOperations}, which must only be touched behind this. */
-    static final boolean AXIOM = GhostOperations.class.getClassLoader()
+    public static final boolean AXIOM = GhostOperations.class.getClassLoader()
         .getResource("com/moulberry/axiom/world_modification/Dispatcher.class") != null;
 
     public record Recent(int index, Object entry, String description) {}

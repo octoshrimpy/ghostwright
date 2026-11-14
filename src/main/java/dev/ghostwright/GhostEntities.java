@@ -1,5 +1,10 @@
 package dev.ghostwright;
 
+import dev.ghostwright.axiom.AxiomOperations;
+import dev.ghostwright.config.Config;
+import dev.ghostwright.render.LayerView;
+import dev.ghostwright.render.TranslucentSubmits;
+
 import it.unimi.dsi.fastutil.ints.IntSortedSet;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.io.IOException;
@@ -157,16 +162,16 @@ public final class GhostEntities {
         inactive.clear();
     }
 
-    static List<Ghost> nearby(Vec3 center, int radius) {
+    public static List<Ghost> nearby(Vec3 center, int radius) {
         double limit = (double) radius * radius;
         return all().stream().filter(ghost -> ghost.position.distanceToSqr(center) <= limit).toList();
     }
 
-    static List<Ghost> since(long since) {
+    public static List<Ghost> since(long since) {
         return all().stream().filter(ghost -> ghost.stamp >= since).toList();
     }
 
-    static void addLevels(IntSortedSet into) {
+    public static void addLevels(IntSortedSet into) {
         for (long cell : byCell.keySet()) into.add(BlockPos.getY(cell));
         if (Config.INSTANCE.showAllSlots) for (Ghost ghost : inactive) into.add(BlockPos.getY(ghost.cell));
     }

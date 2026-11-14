@@ -1,7 +1,9 @@
 package dev.ghostwright.mixin;
 
+import dev.ghostwright.ui.QuickSettingsBar;
+
 import com.moulberry.axiom.ContextMenuManager;
-import dev.ghostwright.QuickSettingsBar;
+import dev.ghostwright.ui.QuickSettingsBar;
 import net.minecraft.client.gui.screens.Screen;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;

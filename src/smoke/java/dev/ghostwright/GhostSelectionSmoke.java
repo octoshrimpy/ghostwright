@@ -1,5 +1,7 @@
 package dev.ghostwright;
 
+import dev.ghostwright.render.SectionedCells;
+
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.SharedConstants;

@@ -6,7 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 
 /** Positions and serialized states collected for one Buildprint blueprint write. */
-final class BlueprintBatch {
+public final class BlueprintBatch {
     private final IntArrayList coordinates = new IntArrayList();
     private final ArrayList<String> states = new ArrayList<>();
 

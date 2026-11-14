@@ -10,7 +10,7 @@
   "environment": "client",
   "entrypoints": {
     "client": ["dev.ghostwright.Ghostwright"],
-    "modmenu": ["dev.ghostwright.ConfigMenu"]
+    "modmenu": ["dev.ghostwright.config.ConfigMenu"]
   },
   "mixins": ["ghostwright.mixins.json"],
   "depends": {

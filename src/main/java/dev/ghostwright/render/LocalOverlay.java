@@ -1,4 +1,7 @@
-package dev.ghostwright;
+package dev.ghostwright.render;
+
+import dev.ghostwright.Diag;
+import dev.ghostwright.GhostLayer;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -8,7 +11,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
 /** Ghost states applied to the client level as local blocks; the server's real block waits in the stash. */
-final class LocalOverlay {
+public final class LocalOverlay {
     private static final int LOCAL_FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE; // no neighbor shape updates
     private static final Long2ObjectOpenHashMap<BlockState> stash = new Long2ObjectOpenHashMap<>();
     private static final Long2ObjectOpenHashMap<BlockEntity> stashedBlockEntities = new Long2ObjectOpenHashMap<>();
@@ -19,25 +22,25 @@ final class LocalOverlay {
     private LocalOverlay() {}
 
     /** Whether a local layer write is in progress; prediction hooks must not record it as an edit. */
-    static boolean applyingLocalState() {
+    public static boolean applyingLocalState() {
         return applyingLocalState;
     }
 
-    static void bind(ClientLevel level) {
+    public static void bind(ClientLevel level) {
         if (level == stashLevel) return;
         dropStash();
         stashLevel = level;
     }
 
     /** The server's state at pos, looking through our local blocks. */
-    static BlockState realState(ClientLevel level, BlockPos pos, long packed) {
+    public static BlockState realState(ClientLevel level, BlockPos pos, long packed) {
         bind(level);
         BlockState stashed = stash.get(packed);
         return stashed != null ? stashed : level.getBlockState(pos);
     }
 
     /** Diagnostics: a non-ghost write is changing a position we hold a ghost block at. */
-    static void diagOverwrite(ClientLevel level, BlockPos pos, BlockState state, int flags) {
+    public static void diagOverwrite(ClientLevel level, BlockPos pos, BlockState state, int flags) {
         if (level != stashLevel || applyingLocalState) return;
         long packed = pos.asLong();
         if (!stash.containsKey(packed)) return;
@@ -53,7 +56,7 @@ final class LocalOverlay {
         if (blockEntity != null) stashedBlockEntities.put(packed, blockEntity);
     }
 
-    static void apply(ClientLevel level, long packed, BlockState local) {
+    public static void apply(ClientLevel level, long packed, BlockState local) {
         BlockPos pos = BlockPos.of(packed);
         if (level == null || !level.hasChunkAt(pos)) return;
         bind(level);
@@ -69,7 +72,7 @@ final class LocalOverlay {
         }
     }
 
-    static void unapply(ClientLevel level, long packed) {
+    public static void unapply(ClientLevel level, long packed) {
         if (level == null) return;
         bind(level);
         BlockState real = stash.remove(packed);
@@ -90,27 +93,27 @@ final class LocalOverlay {
     }
 
     /** Put every real block back. */
-    static void restoreAll(ClientLevel level) {
+    public static void restoreAll(ClientLevel level) {
         for (long packed : stash.keySet().toLongArray()) unapply(level, packed);
         stash.clear();
         stashedBlockEntities.clear();
     }
 
     /** Disconnect / level already gone: nothing to restore into. */
-    static void dropStash() {
+    public static void dropStash() {
         stash.clear();
         stashedBlockEntities.clear();
         stashLevel = null;
     }
 
     /** Forget the stashed real block at a position whose chunk was just reloaded with fresh server data. */
-    static void forget(long packed) {
+    public static void forget(long packed) {
         stash.remove(packed);
         stashedBlockEntities.remove(packed);
     }
 
     /** Server update for a position we show locally: record it as the new real state and keep the ghost block. */
-    static boolean interceptServerUpdate(ClientLevel level, BlockPos pos, BlockState state) {
+    public static boolean interceptServerUpdate(ClientLevel level, BlockPos pos, BlockState state) {
         bind(level);
         if (stash.isEmpty()) return false;
         long packed = pos.asLong();

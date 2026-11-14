@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Undo history for ghost edits when Axiom isn't installed. Lives for one ghost session, like Axiom's isolated one. */
-final class LocalHistory {
+public final class LocalHistory {
     private LocalHistory() {}
 
     private record Entry(String description, Runnable undo, Runnable redo) {}

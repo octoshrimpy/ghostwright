@@ -1,4 +1,6 @@
-package dev.ghostwright;
+package dev.ghostwright.render;
+
+import dev.ghostwright.Ghostwright;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.QuadInstance;
@@ -26,7 +28,7 @@ import net.minecraft.resources.Identifier;
  * renderer hands over: model tints, painting vertices and the quads of block models.
  * A proxy keeps this independent of which submit methods a renderer happens to call.
  */
-final class TranslucentSubmits implements InvocationHandler {
+public final class TranslucentSubmits implements InvocationHandler {
     private static final int ALPHA_SHIFT = 24;
     private static final int RGB_MASK = 0xFFFFFF;
     private static final int MODEL_TINT_ARGUMENT = 6;
@@ -58,7 +60,7 @@ final class TranslucentSubmits implements InvocationHandler {
         this.opacity = opacity;
     }
 
-    static SubmitNodeCollector wrap(SubmitNodeCollector collector, int opacity) {
+    public static SubmitNodeCollector wrap(SubmitNodeCollector collector, int opacity) {
         return proxy(SubmitNodeCollector.class, collector, opacity);
     }
 

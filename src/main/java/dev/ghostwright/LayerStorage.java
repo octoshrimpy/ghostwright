@@ -1,5 +1,7 @@
 package dev.ghostwright;
 
+import dev.ghostwright.render.SectionedCells;
+
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -29,7 +31,7 @@ import net.minecraft.world.level.block.state.BlockState;
  * Slot files under config/ghostwright: `<key>.ghost` for slot 1, `<key>.s<N>.ghost` for the others, and the
  * remembered active slot in `<key>.slot`.
  */
-final class LayerStorage {
+public final class LayerStorage {
     static final Path DIR = FabricLoader.getInstance().getConfigDir().resolve("ghostwright");
     private static final int MAX_PALETTE_SIZE = 1 << 20;
 

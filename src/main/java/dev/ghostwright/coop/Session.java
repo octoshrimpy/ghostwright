@@ -1,4 +1,8 @@
-package dev.ghostwright;
+package dev.ghostwright.coop;
+
+import dev.ghostwright.GhostLayer;
+import dev.ghostwright.GhostMode;
+import dev.ghostwright.Ghostwright;
 
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -27,8 +31,8 @@ import net.minecraft.world.phys.Vec3;
  * Packets: magic, token, type, then P/R: long time | D: int seq, int worldKey, short count, count*(long pos, int blockId; -1 = clear) | K: int next-expected seq
  * | S (every tick, unreliable): int worldKey, 3 double pos, 3 float yRot/xRot/yHead, byte pose, byte flags (1 ghost, 2 shift), 2 int item id main/off.
  */
-final class Session {
-    static final List<Session> ALL = new CopyOnWriteArrayList<>();
+public final class Session {
+    public static final List<Session> ALL = new CopyOnWriteArrayList<>();
     static final int MAGIC = 0x47575031; // "GWP1"
     static final int HEADER_SIZE = 4 + 4 + 1; // magic, token, type
     static final char TYPE_PING = 'P';
@@ -89,7 +93,7 @@ final class Session {
     // ---- main thread ----
 
     /** A local ghost edit (null = back to the real block) goes to every peer. */
-    static void broadcast(long packedPosition, BlockState state) {
+    public static void broadcast(long packedPosition, BlockState state) {
         if (ALL.isEmpty()) return;
         int id = state == null ? -1 : Block.getId(state);
         for (Session session : ALL) session.enqueue(packedPosition, id);
@@ -98,7 +102,7 @@ final class Session {
     String name() { return name; }
 
     /** Our ghost's position, facing, pose and hands go to every peer each tick; outside ghost mode only "hidden". */
-    static void sendState(Minecraft mc) {
+    public static void sendState(Minecraft mc) {
         LocalPlayer player = mc.player;
         if (ALL.isEmpty() || player == null) return;
         boolean ghostMode = GhostMode.active();

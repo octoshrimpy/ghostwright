@@ -1,5 +1,7 @@
 package dev.ghostwright;
 
+import dev.ghostwright.config.Config;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -8,14 +10,14 @@ import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 
 /** Bounded bug-report log: config/ghostwright/diag.log, rolled to diag.log.old at 128 KB (so 256 KB max), 100 entries per launch. */
-final class Diag {
+public final class Diag {
     private static final Path FILE = GhostLayer.DIR.resolve("diag.log");
     private static final long MAX_BYTES = 128 * 1024;
     private static final int MAX_ENTRIES = 100;
     private static final int MAX_STACK_FRAMES = 14;
     private static int entries;
 
-    static synchronized void log(String what, Throwable where) {
+    public static synchronized void log(String what, Throwable where) {
         if (!Config.INSTANCE.diagnostics || entries++ >= MAX_ENTRIES) return;
         StringBuilder report = new StringBuilder(Instant.now().toString()).append(' ').append(what).append('\n');
         StackTraceElement[] frames = where.getStackTrace();

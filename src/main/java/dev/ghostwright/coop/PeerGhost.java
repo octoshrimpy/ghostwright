@@ -1,4 +1,4 @@
-package dev.ghostwright;
+package dev.ghostwright.coop;
 
 import com.mojang.authlib.GameProfile;
 import net.minecraft.client.Minecraft;
@@ -14,7 +14,7 @@ import net.minecraft.world.phys.Vec3;
  * A linked peer's ghost, drawn where they are flying in ghost mode (the server only knows their parked body).
  * Client-only like ParkedBody: negative id, random UUID, not pickable. Moves by the usual remote-player interpolation.
  */
-final class PeerGhost extends ClientOnlyPlayer {
+public final class PeerGhost extends ClientOnlyPlayer {
     private static int nextId = -0x6758_0000; // ponytail: own range below ParkedBody's, wraps after ~2^31 spawns
     /** Shared-flag bit that makes a player render in the elytra glide tilt. */
     private static final int FALL_FLYING_FLAG = 7;

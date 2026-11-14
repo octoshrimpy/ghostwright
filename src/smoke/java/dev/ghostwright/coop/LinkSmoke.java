@@ -1,4 +1,5 @@
-package dev.ghostwright;
+package dev.ghostwright.coop;
+
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;

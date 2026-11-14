@@ -1,5 +1,15 @@
 package dev.ghostwright;
 
+import dev.ghostwright.axiom.AxiomBridge;
+import dev.ghostwright.config.Config;
+import dev.ghostwright.coop.CoopScreen;
+import dev.ghostwright.coop.Link;
+import dev.ghostwright.coop.ParkedBody;
+import dev.ghostwright.coop.PeerGhost;
+import dev.ghostwright.coop.Session;
+import dev.ghostwright.render.DeletionRenderer;
+import dev.ghostwright.ui.GhostOperationsScreen;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -22,8 +32,9 @@ public final class SoftDepsSmoke {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
 
-        for (String name : List.of("Ghostwright", "Config", "AxiomBridge", "GhostMode", "GhostLayer", "GhostOperations",
-                "GhostOperationsScreen", "CoopScreen", "DeletionRenderer", "GhostInventory", "ParkedBody", "PeerGhost", "Link", "Session", "Materials"))
+        for (String name : List.of("Ghostwright", "config.Config", "axiom.AxiomBridge", "GhostMode", "GhostLayer", "GhostOperations",
+                "ui.GhostOperationsScreen", "coop.CoopScreen", "render.DeletionRenderer", "GhostInventory", "coop.ParkedBody",
+                "coop.PeerGhost", "coop.Link", "coop.Session", "Materials"))
             Class.forName("dev.ghostwright." + name, true, SoftDepsSmoke.class.getClassLoader());
 
         check(!GhostOperations.AXIOM, "Axiom absent");

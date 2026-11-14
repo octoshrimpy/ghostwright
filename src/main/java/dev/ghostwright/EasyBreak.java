@@ -1,5 +1,8 @@
 package dev.ghostwright;
 
+import dev.ghostwright.config.Config;
+import dev.ghostwright.render.LayerView;
+
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;

@@ -1,5 +1,10 @@
 package dev.ghostwright;
 
+import dev.ghostwright.config.Config;
+import dev.ghostwright.coop.Session;
+import dev.ghostwright.render.DeletionRenderer;
+import dev.ghostwright.render.SectionedCells;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -23,7 +28,7 @@ import net.minecraft.world.item.Items;
 
 /** Slot <-> held book, in Latch & Label's format: header line, then base64(gzip(data)) cut into 1024-char pages. */
 // ponytail: positions are absolute and a dimension is not recorded; import lands in the dimension you are in. Add a header field to pin it.
-final class GhostBook {
+public final class GhostBook {
     static final String HEADER = "Ghostwright 1\n";
     private static final int BYTES_PER_MIB = 1024 * 1024;
     static final int MAX_PAGE_LENGTH = 1024, MAX_PAGES = 100, MAX_DECOMPRESSED = 4 * BYTES_PER_MIB;
@@ -40,7 +45,7 @@ final class GhostBook {
     private static final int OPACITY_RANGE = MAX_OPACITY - MIN_OPACITY;
 
     /** Held Ghostwright book (in ghost mode, or ghost blocks shown): the renderer draws its cells instead of the slot. */
-    static SectionedCells preview;
+    public static SectionedCells preview;
     private static Object previewOf; // book content component; immutable, so identity tells when it changed
 
     private GhostBook() {}
@@ -168,7 +173,7 @@ final class GhostBook {
         return null;
     }
 
-    static Component export(Minecraft mc, int slot) {
+    public static Component export(Minecraft mc, int slot) {
         Component bad = validateRequest(mc, slot);
         if (bad != null) return bad;
         if (GhostMode.active()) return tr("ghost_mode"); // needs the real held book; ghost mode has exportSelection
@@ -181,7 +186,7 @@ final class GhostBook {
     }
 
     /** From ghost mode: the selection (or the whole active slot if nothing is selected) into a real-inventory book. */
-    static Component exportSelection(Minecraft mc) {
+    public static Component exportSelection(Minecraft mc) {
         if (mc.player == null || mc.level == null) return tr("no_player");
         int slot = GhostMode.realBookSlot(mc.player);
         if (slot < 0) return tr("no_real_book");
@@ -207,7 +212,7 @@ final class GhostBook {
         return tr("exported", count, ghostSlot, pages.size());
     }
 
-    static Component importBook(Minecraft mc, int slot) {
+    public static Component importBook(Minecraft mc, int slot) {
         Component bad = validateRequest(mc, slot);
         if (bad != null) return bad;
         List<String> pages = pagesOf(mc.player.getMainHandItem());

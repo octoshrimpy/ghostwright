@@ -1,4 +1,8 @@
-package dev.ghostwright;
+package dev.ghostwright.render;
+
+import dev.ghostwright.GhostEntities;
+import dev.ghostwright.GhostLayer;
+import dev.ghostwright.config.Config;
 
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntSortedSet;
@@ -8,7 +12,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
 
 /** Optional single-Y-level view of the ghost cells, for building layer by layer. Runtime only, never saved. */
-final class LayerView {
+public final class LayerView {
     private LayerView() {}
 
     private static boolean enabled;
@@ -17,29 +21,29 @@ final class LayerView {
     /** The Y shown when the view was last turned off, so turning it back on returns to that layer. */
     private static int lastShownY = Integer.MIN_VALUE;
 
-    static boolean enabled() {
+    public static boolean enabled() {
         return enabled;
     }
 
-    static int currentY() {
+    public static int currentY() {
         return levels.getInt(index);
     }
 
     /** 1-based position of the shown level among the levels that hold cells. */
-    static int position() {
+    public static int position() {
         return index + 1;
     }
 
-    static int levelCount() {
+    public static int levelCount() {
         return levels.size();
     }
 
     /** True when the cell at this position belongs to the shown layer (always true with the view off). */
-    static boolean shows(long packed) {
+    public static boolean shows(long packed) {
         return !enabled || BlockPos.getY(packed) == currentY();
     }
 
-    static void toggle() {
+    public static void toggle() {
         if (enabled) {
             lastShownY = currentY();
             enabled = false;
@@ -52,7 +56,7 @@ final class LayerView {
     }
 
     /** Moves to the next level that holds cells, clamping at the ends. */
-    static void step(int direction) {
+    public static void step(int direction) {
         if (!enabled) return;
         collectLevels(currentY());
         if (levels.isEmpty()) {
@@ -73,7 +77,7 @@ final class LayerView {
     }
 
     /** Back to the all-layers view without touching the renderer; callers that change slots rebuild it anyway. */
-    static void reset() {
+    public static void reset() {
         if (enabled) lastShownY = currentY();
         enabled = false;
         levels = new IntArrayList();

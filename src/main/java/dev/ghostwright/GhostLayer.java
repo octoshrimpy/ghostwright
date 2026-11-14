@@ -1,5 +1,15 @@
 package dev.ghostwright;
 
+import dev.ghostwright.axiom.AxiomBridge;
+import dev.ghostwright.axiom.AxiomOperations;
+import dev.ghostwright.config.Config;
+import dev.ghostwright.coop.Link;
+import dev.ghostwright.coop.Session;
+import dev.ghostwright.render.DeletionRenderer;
+import dev.ghostwright.render.LayerView;
+import dev.ghostwright.render.LocalOverlay;
+import dev.ghostwright.render.SectionedCells;
+
 import com.buildprint.api.BuildprintBlueprints;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -35,12 +45,12 @@ public final class GhostLayer {
     private static final int SAVE_INTERVAL_TICKS = 100;
     static final Path DIR = LayerStorage.DIR;
     // ponytail: 9 slots, one active; the others stay unloaded files on disk. Raise MAX_SLOT / add a name list to grow.
-    static final int MAX_SLOT = 9;
+    public static final int MAX_SLOT = 9;
 
     /** The active slot's cells. Main thread only. */
-    static final SectionedCells bySection = new SectionedCells();
+    public static final SectionedCells bySection = new SectionedCells();
     /** Merged cells of every inactive slot; filled only while "view all slots" is on. Display only, never edited. */
-    static final SectionedCells inactiveSlotCells = new SectionedCells();
+    public static final SectionedCells inactiveSlotCells = new SectionedCells();
     private static boolean inactiveSlotCellsLoaded;
     private static String loadedKey;
     /** Active slot of the loaded world. Slot 1 is the original `<key>.ghost`; others are `<key>.s<N>.ghost`. */
@@ -160,7 +170,7 @@ public final class GhostLayer {
     }
 
     /** Ghost edits made at or after {@code since} (epoch millis) that are still in the active layer. */
-    static Long2ObjectOpenHashMap<BlockState> changedSince(long since) {
+    public static Long2ObjectOpenHashMap<BlockState> changedSince(long since) {
         Long2ObjectOpenHashMap<BlockState> result = new Long2ObjectOpenHashMap<>();
         bySection.forEachCell((packed, state) -> {
             if (stamps.get(packed) >= since) result.put(packed, state);
@@ -213,7 +223,7 @@ public final class GhostLayer {
     // --- Recording edits ---
 
     /** Record an edit and return its blueprint state. */
-    static String edit(ClientLevel level, long packed, BlockPos pos, BlockState state) {
+    public static String edit(ClientLevel level, long packed, BlockPos pos, BlockState state) {
         BlockState real = realState(level, pos, packed);
         if (state == real) {
             applyAndBroadcast(level, packed, null);
@@ -249,13 +259,13 @@ public final class GhostLayer {
     }
 
     /** Dimension only: linked peers share a server by construction, and each client names that server differently. */
-    static int keyHash() {
+    public static int keyHash() {
         ClientLevel level = Minecraft.getInstance().level;
         return level == null ? 0 : level.dimension().identifier().toString().hashCode();
     }
 
     /** A peer's edits (null state = back to the real block): same as a local edit, minus the rebroadcast. */
-    static void remote(long[] packed, BlockState[] states) {
+    public static void remote(long[] packed, BlockState[] states) {
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         if (level == null) return;
@@ -275,7 +285,7 @@ public final class GhostLayer {
         batch.send(mc);
     }
 
-    static void blueprint(Minecraft mc, int[] xyz, String[] states) {
+    public static void blueprint(Minecraft mc, int[] xyz, String[] states) {
         if (states.length == 0 || buildprintBroken) return;
         try {
             String[] previous = BuildprintBlueprints.set(OWNER, Config.INSTANCE.blueprintName(), xyz, states);
@@ -313,7 +323,7 @@ public final class GhostLayer {
     }
 
     /** The server's state at pos, looking through our local blocks. */
-    static BlockState realState(ClientLevel level, BlockPos pos, long packed) {
+    public static BlockState realState(ClientLevel level, BlockPos pos, long packed) {
         return LocalOverlay.realState(level, pos, packed);
     }
 
@@ -361,7 +371,7 @@ public final class GhostLayer {
     // --- Inactive-slot view ---
 
     /** Cells to draw in a section: the active slot's, plus the other slots' when "view all slots" is on. The active slot wins where they overlap. */
-    static Long2ObjectOpenHashMap<BlockState> viewCells(long section) {
+    public static Long2ObjectOpenHashMap<BlockState> viewCells(long section) {
         Long2ObjectOpenHashMap<BlockState> active = bySection.get(section);
         Long2ObjectOpenHashMap<BlockState> inactive = inactiveSlotCells.get(section);
         if (inactive == null) return active;
@@ -372,7 +382,7 @@ public final class GhostLayer {
     }
 
     /** Config toggle hook: reload the inactive slots only when the setting actually flipped. */
-    static void viewSettingChanged() {
+    public static void viewSettingChanged() {
         if (Config.INSTANCE.showAllSlots != inactiveSlotCellsLoaded) refreshInactiveSlotCells();
     }
 
@@ -402,7 +412,7 @@ public final class GhostLayer {
 
     // --- Loading, saving and unloading: config/ghostwright/<world>_<dimension>.ghost ---
 
-    static void ensureLoaded(Minecraft mc) {
+    public static void ensureLoaded(Minecraft mc) {
         String key = worldKey(mc);
         if (key == null || key.equals(loadedKey)) return;
         AxiomBridge.clearGhostHistory();
@@ -472,7 +482,7 @@ public final class GhostLayer {
 
     /** Invitee side of a new link: back this dimension's layer up beside its file, then clear it for the inviter's. */
     // ponytail: Buildprint keeps the old cells outside ghost mode; it has no clear call
-    static void adoptPeer(Minecraft mc, String peer) {
+    public static void adoptPeer(Minecraft mc, String peer) {
         if (mc.level == null) return;
         ensureLoaded(mc);
         if (bySection.isEmpty() && GhostEntities.isEmpty()) return;
@@ -493,7 +503,7 @@ public final class GhostLayer {
     }
 
     /** Forget every ghost edit recorded for the current world+dimension (config screen button). */
-    static void clearCurrentWorld(Minecraft mc) {
+    public static void clearCurrentWorld(Minecraft mc) {
         ClientLevel level = mc.level;
         if (level == null) return;
         ensureLoaded(mc);
@@ -507,7 +517,7 @@ public final class GhostLayer {
 
     // --- Slots ---
 
-    static int slot() { return slot; }
+    public static int slot() { return slot; }
 
     static boolean isValidSlot(int slotNumber) {
         return slotNumber >= 1 && slotNumber <= MAX_SLOT;
@@ -557,7 +567,7 @@ public final class GhostLayer {
 
     /** Move cells out of the active layer into another slot's file (their real blocks come back here). Returns the count. */
     // ponytail: not undoable (history is cleared) and Buildprint keeps the moved cells; move them back to undo
-    static int moveToSlot(Minecraft mc, int target, Long2ObjectOpenHashMap<BlockState> cells, List<GhostEntities.Ghost> entities) {
+    public static int moveToSlot(Minecraft mc, int target, Long2ObjectOpenHashMap<BlockState> cells, List<GhostEntities.Ghost> entities) {
         ensureLoaded(mc);
         if (target == slot || !isValidSlot(target) || cells.isEmpty() && entities.isEmpty() || !Session.ALL.isEmpty()) return 0;
         Path file = LayerStorage.slotFile(loadedKey, target);
@@ -585,7 +595,7 @@ public final class GhostLayer {
 
     /** Make {@code target} the active slot: save this one, put the real blocks back, load and apply the other. */
     // ponytail: blocked while linked (the link syncs the active slot only); undo history is cleared on every switch
-    static boolean switchSlot(Minecraft mc, int target) {
+    public static boolean switchSlot(Minecraft mc, int target) {
         ensureLoaded(mc);
         if (target == slot || !isValidSlot(target) || mc.level == null || loadedKey == null || !Session.ALL.isEmpty()) return false;
         GhostSelection.clear();

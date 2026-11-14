@@ -19,7 +19,7 @@ import net.minecraft.world.level.material.WaterFluid;
  * stay put and block the flow. Placing a source adds its flow; removing one drains the ghost flow it fed.
  */
 // ponytail: flow is laid out once per edit; later ghost edits nearby (opening a wall) don't re-flow it, and no infinite-source conversion
-final class FluidSpread {
+public final class FluidSpread {
     private static final int MAX_CELLS = 4096;
     private static final int FULL_AMOUNT = 8;
     private static final int NO_HOLE = 1000;

@@ -1,4 +1,4 @@
-package dev.ghostwright;
+package dev.ghostwright.coop;
 
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -8,7 +8,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /** Pick an online player to invite into a ghost co-op link; shows who is already linked. */
-final class CoopScreen extends Screen {
+public final class CoopScreen extends Screen {
     private static final int MAX_BUTTON_WIDTH = 200;
     private static final int SIDE_MARGIN = 12;
     private static final int BUTTON_HEIGHT = 20;
@@ -30,7 +30,7 @@ final class CoopScreen extends Screen {
     private final Screen parent;
     private int page;
 
-    CoopScreen(Screen parent) {
+    public CoopScreen(Screen parent) {
         super(Component.translatable("ghostwright.coop.title"));
         this.parent = parent;
     }

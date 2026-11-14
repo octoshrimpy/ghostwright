@@ -1,5 +1,7 @@
 package dev.ghostwright;
 
+import dev.ghostwright.config.Config;
+
 import com.mojang.serialization.Codec;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -21,7 +23,7 @@ import net.minecraft.world.item.ItemStack;
  * The ghost-mode inventory: separate from the real one, kept per world/server in memory and (optionally) in
  * config/ghostwright/&lt;server&gt;.inv.dat. Client-only; nothing here is ever sent.
  */
-final class GhostInventory {
+public final class GhostInventory {
     private static final Codec<List<ItemStack>> CODEC = ItemStack.OPTIONAL_CODEC.listOf();
 
     private static String key;
@@ -56,7 +58,7 @@ final class GhostInventory {
     }
 
     /** Config button: forget this world's ghost inventory (and empty the live one if ghost mode is on). */
-    static void clearCurrentWorld(Minecraft mc) {
+    public static void clearCurrentWorld(Minecraft mc) {
         String worldKey = GhostLayer.serverKey(mc);
         if (worldKey == null) return;
         resetState(worldKey);

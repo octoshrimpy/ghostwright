@@ -1,7 +1,9 @@
 package dev.ghostwright.mixin;
 
+import dev.ghostwright.ui.QuickSettingsBar;
+
 import com.mojang.blaze3d.platform.InputConstants;
-import dev.ghostwright.QuickSettingsBar;
+import dev.ghostwright.ui.QuickSettingsBar;
 import net.minecraft.client.MouseHandler;
 import net.minecraft.client.input.MouseButtonInfo;
 import org.spongepowered.asm.mixin.Mixin;

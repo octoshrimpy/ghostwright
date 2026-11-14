@@ -43,7 +43,7 @@ def smokeTasks = [
     checkGhostModeGuard: 'GhostModeGuardSmoke',
     checkGhostOperations: 'GhostOperationsSmoke',
     checkGhostSelection: 'GhostSelectionSmoke',
-    checkLink: 'LinkSmoke',
+    checkLink: 'coop.LinkSmoke',
     checkSoftDeps: 'SoftDepsSmoke',
 ]
 

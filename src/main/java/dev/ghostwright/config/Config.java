@@ -1,4 +1,12 @@
-package dev.ghostwright;
+package dev.ghostwright.config;
+
+import dev.ghostwright.GhostInventory;
+import dev.ghostwright.GhostLayer;
+import dev.ghostwright.GhostOperations;
+import dev.ghostwright.axiom.AxiomBridge;
+import dev.ghostwright.render.DeletionRenderer;
+
+import dev.ghostwright.Ghostwright;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -30,7 +38,7 @@ public final class Config {
 
     private static final float MIN_FLY_SPEED = 0.25f, MAX_FLY_SPEED = 5f, FLY_SPEED_STEP = 0.25f;
     private static final int MIN_OUTLINE_DISTANCE = 16, MAX_OUTLINE_DISTANCE = 512, OUTLINE_DISTANCE_STEP = 16;
-    static final int MIN_GHOST_OPACITY = 16, MAX_GHOST_OPACITY = 255;
+    public static final int MIN_GHOST_OPACITY = 16, MAX_GHOST_OPACITY = 255;
     private static final int MIN_MAX_BOXES = 256, MAX_MAX_BOXES = 32768, MAX_BOXES_STEP = 256;
     private static final float MIN_BAKE_BUDGET_MS = 0.5f, MAX_BAKE_BUDGET_MS = 10f, BAKE_BUDGET_STEP = 0.5f;
 
@@ -81,7 +89,7 @@ public final class Config {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("ghostwright.json");
 
-    String blueprintName() {
+    public String blueprintName() {
         return blueprintName == null || blueprintName.isBlank() ? DEFAULT_BLUEPRINT_NAME : blueprintName.strip();
     }
 
@@ -94,7 +102,7 @@ public final class Config {
         bakeBudgetMs = Math.clamp(bakeBudgetMs, MIN_BAKE_BUDGET_MS, MAX_BAKE_BUDGET_MS);
     }
 
-    static void load() {
+    public static void load() {
         try {
             if (Files.exists(FILE)) INSTANCE = GSON.fromJson(Files.readString(FILE), Config.class);
         } catch (Exception exception) {
@@ -104,7 +112,7 @@ public final class Config {
         INSTANCE.clamp();
     }
 
-    static void save() {
+    public static void save() {
         INSTANCE.clamp();
         DeletionRenderer.configChanged();
         GhostLayer.viewSettingChanged();
