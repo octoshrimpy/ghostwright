@@ -42,6 +42,8 @@ sourceSets {
 def smokeTasks = [
     checkGhostModeGuard: 'GhostModeGuardSmoke',
     checkGhostOperations: 'GhostOperationsSmoke',
+    checkAnchorGrid: 'AnchorGridSmoke',
+    checkConfig: 'config.ConfigSmoke',
     checkGhostSelection: 'GhostSelectionSmoke',
     checkLink: 'coop.LinkSmoke',
     checkSoftDeps: 'SoftDepsSmoke',
