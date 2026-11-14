@@ -89,6 +89,9 @@ public final class GhostEntities {
             return ghost;
         }
 
+        /** The instance already added to the level, so a fresh entity (no id yet) is never queried. */
+        private Entity spawnedEntity;
+
         Entity entity(ClientLevel level) {
             if (entityLevel != level) {
                 ValueInput input = TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), data);
@@ -102,14 +105,16 @@ public final class GhostEntities {
         void spawnLocal(ClientLevel level) {
             if (entity != null && entity.isRemoved()) entityLevel = null; // the level dropped it (chunk unload): rebuild
             Entity live = entity(level);
-            if (live == null || level.getEntity(live.getId()) == live) return;
+            if (live == null || live == spawnedEntity) return;
             live.setId(nextLocalId--);
             level.addEntity(live);
+            spawnedEntity = live;
         }
 
         void despawnLocal() {
-            if (entity != null && entityLevel != null && entityLevel.getEntity(entity.getId()) == entity)
+            if (entity != null && entityLevel != null && entity == spawnedEntity && entityLevel.getEntity(entity.getId()) == entity)
                 entityLevel.removeEntity(entity.getId(), Entity.RemovalReason.DISCARDED);
+            spawnedEntity = null;
             entity = null; // a removed entity can't rejoin a level, so the next use rebuilds it
             entityLevel = null;
         }
