@@ -6,25 +6,36 @@ version = project.mod_version
 group = project.maven_group
 base { archivesName = project.archives_base_name }
 
+repositories {
+    maven { url = 'https://maven.isxander.dev/releases' }
+    maven { url = 'https://maven.terraformersmc.com/releases' }
+    exclusiveContent {
+        forRepository { maven { url = 'https://api.modrinth.com/maven' } }
+        filter { includeGroup 'maven.modrinth' }
+    }
+}
+
+configurations { axiomJar }
+
 dependencies {
     // MC 26.x ships unobfuscated: no mappings line, plain implementation/compileOnly.
     minecraft "com.mojang:minecraft:${minecraft_version}"
     implementation "net.fabricmc:fabric-loader:${loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
 
-    // Compile against the instance's jars; never bundled (Axiom/Buildprint are ARR).
-    compileOnly files('libs/Axiom-6.1.3-for-MC26.3.jar')
-    compileOnly files(zipTree('libs/Axiom-6.1.3-for-MC26.3.jar').matching {
+    // Compile-only, never bundled (Axiom/Buildprint are ARR).
+    axiomJar "maven.modrinth:axiom:${axiom_version}"
+    compileOnly "maven.modrinth:axiom:${axiom_version}"
+    compileOnly files({ zipTree(configurations.axiomJar.singleFile).matching {
         include 'META-INF/jars/axiomclientapi-unobf.jar'
-    })
-    compileOnly files('libs/buildprint-fabric-0.1.13+26.x.jar')
-    compileOnly files('libs/yet_another_config_lib_v3-3.9.7+26.3-fabric.jar')
-    compileOnly files('libs/modmenu-21.0.0.jar')
+    } })
+    compileOnly "maven.modrinth:buildprint:${buildprint_version}"
+    compileOnly "dev.isxander:yet-another-config-lib:${yacl_version}"
+    compileOnly "com.terraformersmc:modmenu:${modmenu_version}"
 }
 
 java {
-    sourceCompatibility = JavaVersion.VERSION_25
-    targetCompatibility = JavaVersion.VERSION_25
+    toolchain { languageVersion = JavaLanguageVersion.of(25) }
 }
 
 tasks.withType(JavaCompile).configureEach {
