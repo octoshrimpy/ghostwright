@@ -24,6 +24,9 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 
 /** Hold-to-show HUD list (the materials key, M by default) of the items the current ghost layer still needs, against the real inventory. */
 public final class Materials {
@@ -60,10 +63,17 @@ public final class Materials {
                 if (!LayerView.shows(entry.getLongKey())) continue;
                 BlockState state = entry.getValue();
                 Item item = state.getBlock().asItem();
+                if (isSecondHalf(state)) continue;
                 if (state.isAir() || item == Items.AIR || real.apply(entry.getLongKey()) == state) continue;
                 need.mergeInt(item, 1, Integer::sum);
             }
         return need;
+    }
+
+    /** Doors, tall plants and beds are two blocks placed by one item; only the lower or foot block counts. */
+    private static boolean isSecondHalf(BlockState state) {
+        return state.getOptionalValue(BlockStateProperties.DOUBLE_BLOCK_HALF).orElse(DoubleBlockHalf.LOWER) == DoubleBlockHalf.UPPER
+            || state.getOptionalValue(BlockStateProperties.BED_PART).orElse(BedPart.FOOT) == BedPart.HEAD;
     }
 
     /** Rows sorted by need descending. */

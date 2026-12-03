@@ -22,6 +22,8 @@ import net.minecraft.server.Bootstrap;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 
 /** Runs with Axiom, Buildprint and ModMenu off the classpath: core classes must link and the local history must work. */
 public final class SoftDepsSmoke {
@@ -74,6 +76,15 @@ public final class SoftDepsSmoke {
         check(need.size() == 2 && need.getInt(stone.getBlock().asItem()) == 3 && need.getInt(dirt.getBlock().asItem()) == 1, "materials count");
         var rows = Materials.rows(need, new ItemStack[0]);
         check(rows.getFirst().need() == 3 && rows.getFirst().item() == stone.getBlock().asItem() && rows.getLast().have() == 0, "materials rows"); // have-count untested: ItemStack needs bound components
+        var twoBlockItems = new Long2ObjectOpenHashMap<BlockState>();
+        var door = Blocks.SPRUCE_DOOR.defaultBlockState();
+        var tallFlower = Blocks.SUNFLOWER.defaultBlockState();
+        twoBlockItems.put(1, door.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.LOWER));
+        twoBlockItems.put(2, door.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER));
+        twoBlockItems.put(3, tallFlower.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.LOWER));
+        twoBlockItems.put(4, tallFlower.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER));
+        var halvesNeeded = Materials.needed(List.of(twoBlockItems), position -> air);
+        check(halvesNeeded.getInt(door.getBlock().asItem()) == 1 && halvesNeeded.getInt(tallFlower.getBlock().asItem()) == 1, "two-block items count once");
         System.out.println("SoftDepsSmoke OK");
         System.exit(0); // Bootstrap leaves non-daemon threads
     }
