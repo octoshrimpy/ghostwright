@@ -30,7 +30,11 @@ dependencies {
         include 'META-INF/jars/axiomclientapi-unobf.jar'
     } })
     compileOnly "maven.modrinth:buildprint:${buildprint_version}"
-    compileOnly "dev.isxander:yet-another-config-lib:${yacl_version}"
+
+    // Required at runtime but not bundled; players install it themselves.
+    implementation "dev.isxander:yet-another-config-lib:${yacl_version}"
+
+    // Optional settings-screen integration.
     compileOnly "com.terraformersmc:modmenu:${modmenu_version}"
 }
 
@@ -78,6 +82,8 @@ smokeTasks.each { taskName, smokeMainClass ->
 }
 
 check.dependsOn smokeTasks.keySet().collect { tasks.named(it) }
+
+jar { from 'LICENSE' }
 
 processResources {
     inputs.property 'version', project.version

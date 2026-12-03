@@ -1,8 +1,5 @@
 package dev.ghostwright.mixin;
 
-import dev.ghostwright.axiom.AxiomBridge;
-import dev.ghostwright.axiom.AxiomOperations;
-
 import com.moulberry.axiom.world_modification.BiomeBuffer;
 import com.moulberry.axiom.world_modification.BlockBuffer;
 import com.moulberry.axiom.world_modification.BlockOrBiomeBuffer;

@@ -1,8 +1,6 @@
 package dev.ghostwright.mixin;
 
 import dev.ghostwright.config.Config;
-
-import dev.ghostwright.config.Config;
 import dev.ghostwright.GhostMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
