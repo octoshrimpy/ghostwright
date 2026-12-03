@@ -93,11 +93,15 @@ public final class QuickSettingsBar {
      */
     public static boolean wanted() {
         if (GhostMode.active() || !Config.INSTANCE.showGhostBlocks || onAxiomToolSlot()) return false;
+        return keyHeld();
+    }
+
+    static boolean keyHeld() {
         return InputConstants.isKeyDown(KeyMappingHelper.getBoundKeyOf(Ghostwright.quickSettings).getValue());
     }
 
     /** On its builder-tool slot Axiom's alt menu holds the builder tools and quick toggles (angel blocks, collision, reach). */
-    private static boolean onAxiomToolSlot() {
+    static boolean onAxiomToolSlot() {
         return GhostOperations.AXIOM && BuilderToolManager.isToolSlotActive(); // only touches Axiom classes when Axiom is loaded
     }
 

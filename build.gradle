@@ -62,6 +62,7 @@ def smokeTasks = [
     checkGhostSelection: 'GhostSelectionSmoke',
     checkLink: 'coop.LinkSmoke',
     checkSoftDeps: 'SoftDepsSmoke',
+    checkTreeGenerator: 'TreeGeneratorSmoke',
 ]
 
 // The soft-deps smoke proves the mod loads without its optional mods, so it runs with their jars removed.

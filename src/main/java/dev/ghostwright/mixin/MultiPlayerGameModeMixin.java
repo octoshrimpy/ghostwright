@@ -5,6 +5,7 @@ import dev.ghostwright.GhostEntities;
 import dev.ghostwright.GhostMode;
 import dev.ghostwright.GhostWand;
 import dev.ghostwright.Ghostwright;
+import dev.ghostwright.TreePlacer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
@@ -38,10 +39,11 @@ abstract class MultiPlayerGameModeMixin {
             ghostwright$give(minecraft.level.getBlockState(pos).getCloneItemStack(minecraft.level, pos, includeData));
     }
 
-    /** Entity items place a ghost entity; the real use would reach the server. */
+    /** A tree sapling grows its tree where the sapling would go; entity items place a ghost entity. The real use would reach the server. */
     @Inject(method = "useItemOn", at = @At("HEAD"), cancellable = true)
     private void ghostwright$placeEntity(LocalPlayer player, InteractionHand hand, BlockHitResult hit, CallbackInfoReturnable<InteractionResult> cir) {
-        if (GhostMode.active() && GhostEntities.place(player, hand, hit)) cir.setReturnValue(InteractionResult.SUCCESS);
+        if (!GhostMode.active()) return;
+        if (TreePlacer.useSapling(minecraft.level, player.getItemInHand(hand), hit) || GhostEntities.place(player, hand, hit)) cir.setReturnValue(InteractionResult.SUCCESS);
     }
 
     @Inject(method = "handlePickItemFromEntity", at = @At("HEAD"), cancellable = true)

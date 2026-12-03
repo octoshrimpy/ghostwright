@@ -67,6 +67,8 @@ public final class Config {
     public boolean showGhostBlocks = false;
     // Also draw the other slots' cells outside ghost mode; the active slot wins where they overlap
     public boolean showAllSlots = false;
+    public boolean treesCollapsed = false;
+    public boolean materialsCollapsed = false;
     // Only while ghost view is showing and the active slot has cells
     public boolean easyPlace = false;
     public boolean easyBreak = false;

@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
@@ -84,6 +85,28 @@ public final class GhostLayer {
         ArrayList<BlockState> statesBefore = new ArrayList<>(List.of(before)), statesAfter = new ArrayList<>(List.of(state));
         reshapeNeighbours(level, pos, state, positions, statesBefore, statesAfter);
         FluidSpread.addFlow(level, pos, before, state, positions, statesBefore, statesAfter);
+        if (GhostOperations.AXIOM) AxiomOperations.pushBlocks(positions, statesBefore, statesAfter, description);
+        else LocalHistory.push(description, () -> setBlocks(positions, statesBefore), () -> setBlocks(positions, statesAfter));
+        return true;
+    }
+
+    /**
+     * Commits a generated feature as one undoable ghost edit; {@code changes} maps each position to the state it should
+     * end up in. Unloaded and out-of-height positions and ones already in that state are skipped.
+     */
+    public static boolean placeFeature(ClientLevel level, Map<BlockPos, BlockState> changes, String description) {
+        if (!GhostMode.active() || level == null || Minecraft.getInstance().level != level) return false;
+        ensureLoaded(Minecraft.getInstance());
+        ArrayList<BlockPos> positions = new ArrayList<>();
+        ArrayList<BlockState> statesBefore = new ArrayList<>(), statesAfter = new ArrayList<>();
+        for (Map.Entry<BlockPos, BlockState> change : changes.entrySet()) {
+            BlockPos pos = change.getKey();
+            if (!level.hasChunkAt(pos) || level.isOutsideBuildHeight(pos)) continue;
+            BlockState before = level.getBlockState(pos);
+            if (before == change.getValue()) continue;
+            positions.add(pos); statesBefore.add(before); statesAfter.add(change.getValue());
+        }
+        if (positions.isEmpty()) return false;
         if (GhostOperations.AXIOM) AxiomOperations.pushBlocks(positions, statesBefore, statesAfter, description);
         else LocalHistory.push(description, () -> setBlocks(positions, statesBefore), () -> setBlocks(positions, statesAfter));
         return true;

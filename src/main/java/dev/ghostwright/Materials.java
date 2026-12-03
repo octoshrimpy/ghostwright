@@ -2,6 +2,8 @@ package dev.ghostwright;
 
 import dev.ghostwright.config.Config;
 import dev.ghostwright.render.LayerView;
+import dev.ghostwright.ui.QuickSettingsBar;
+import dev.ghostwright.ui.TreePanel;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2IntLinkedOpenHashMap;
@@ -41,6 +43,10 @@ public final class Materials {
     /** Background extends this far past the widest label: the icon column minus the left padding, plus a margin. */
     private static final int BACKGROUND_RIGHT_EXTRA = 26;
     private static final int TEXT_DROP = 4;
+    private static final int HEADER_HEIGHT = 14;
+    private static final int HEADER_TEXT_DROP = 1;
+    private static final int COLOR_HEADER_HOVER = 0xC0505070;
+    private static final int COLOR_HEADER_TEXT = 0xFFFFFFFF;
     private static final int COLOR_BACKGROUND = 0xA0000000;
     private static final int COLOR_ENOUGH = 0xFF55FF55;
     private static final int COLOR_MISSING = 0xFFFF5555;
@@ -97,14 +103,17 @@ public final class Materials {
         if (rows.isEmpty()) return;
         Font font = Minecraft.getInstance().font;
         int rowHeight = font.lineHeight + ROW_SPACING;
-        int maxRows = Math.max(1, (graphics.guiHeight() - HUD_BOTTOM_MARGIN) / rowHeight - 1);
-        int shown = rows.size() > maxRows ? maxRows - 1 : rows.size();
-        int width = 0;
-        for (int index = 0; index < shown; index++) width = Math.max(width, font.width(label(rows.get(index))));
+        int rightEdge = rightEdge(font);
+        graphics.fill(HUD_LEFT - BACKGROUND_PADDING, HUD_TOP - BACKGROUND_PADDING, rightEdge,
+            HUD_TOP - BACKGROUND_PADDING + HEADER_HEIGHT, overHeader() ? COLOR_HEADER_HOVER : COLOR_BACKGROUND);
+        graphics.text(font, header(), HUD_LEFT, HUD_TOP + HEADER_TEXT_DROP, COLOR_HEADER_TEXT);
+        if (Config.INSTANCE.materialsCollapsed) return;
+        int shown = shownRows(font);
         boolean hasMoreRow = shown < rows.size();
-        int rowY = HUD_TOP;
-        graphics.fill(HUD_LEFT - BACKGROUND_PADDING, HUD_TOP - BACKGROUND_PADDING, HUD_LEFT + width + BACKGROUND_RIGHT_EXTRA,
-            HUD_TOP + (shown + (hasMoreRow ? 1 : 0)) * rowHeight, COLOR_BACKGROUND);
+        int listTop = HUD_TOP + HEADER_HEIGHT;
+        int rowY = listTop;
+        graphics.fill(HUD_LEFT - BACKGROUND_PADDING, listTop - BACKGROUND_PADDING, rightEdge,
+            listTop + (shown + (hasMoreRow ? 1 : 0)) * rowHeight, COLOR_BACKGROUND);
         for (int index = 0; index < shown; index++, rowY += rowHeight) {
             Row row = rows.get(index);
             graphics.item(row.item.getDefaultInstance(), HUD_LEFT, rowY);
@@ -113,6 +122,54 @@ public final class Materials {
         if (hasMoreRow)
             graphics.text(font, Component.translatable("ghostwright.materials.more", rows.size() - shown),
                 HUD_LEFT + ICON_COLUMN_WIDTH, rowY + TEXT_DROP, COLOR_MORE);
+    }
+
+    public static boolean showing() {
+        return !rows.isEmpty();
+    }
+
+    /** Right edge of the list as drawn now, so other panels can sit beside it. */
+    public static int rightEdge(Font font) {
+        int width = font.width(header()) - ICON_COLUMN_WIDTH;
+        if (!Config.INSTANCE.materialsCollapsed)
+            for (int index = 0; index < shownRows(font); index++) width = Math.max(width, font.width(label(rows.get(index))));
+        return HUD_LEFT + width + BACKGROUND_RIGHT_EXTRA;
+    }
+
+    /** Bottom edge of the list as drawn now. */
+    public static int bottomEdge(Font font) {
+        if (Config.INSTANCE.materialsCollapsed) return HUD_TOP - BACKGROUND_PADDING + HEADER_HEIGHT;
+        int shown = shownRows(font);
+        return HUD_TOP + HEADER_HEIGHT + (shown + (shown < rows.size() ? 1 : 0)) * (font.lineHeight + ROW_SPACING);
+    }
+
+    private static int shownRows(Font font) {
+        int available = Minecraft.getInstance().getWindow().getGuiScaledHeight() - HUD_BOTTOM_MARGIN - HEADER_HEIGHT;
+        int maxRows = Math.max(1, available / (font.lineHeight + ROW_SPACING) - 1);
+        return rows.size() > maxRows ? maxRows - 1 : rows.size();
+    }
+
+    /** @return true when the click landed on the header and toggled the list. */
+    public static boolean clickHeader() {
+        if (!overHeader()) return false;
+        Config.INSTANCE.materialsCollapsed = !Config.INSTANCE.materialsCollapsed;
+        Config.save();
+        return true;
+    }
+
+    /** Only while a panel has freed the cursor; a grabbed cursor is not pointing at anything. */
+    private static boolean overHeader() {
+        if (!showing() || !(QuickSettingsBar.active() || TreePanel.active())) return false;
+        Minecraft mc = Minecraft.getInstance();
+        double mouseX = mc.mouseHandler.getScaledXPos(mc.getWindow());
+        double mouseY = mc.mouseHandler.getScaledYPos(mc.getWindow());
+        int top = HUD_TOP - BACKGROUND_PADDING;
+        return mouseX >= HUD_LEFT - BACKGROUND_PADDING && mouseX < rightEdge(mc.font) && mouseY >= top && mouseY < top + HEADER_HEIGHT;
+    }
+
+    private static Component header() {
+        return Component.translatable(Config.INSTANCE.materialsCollapsed ? "ghostwright.panel.expand" : "ghostwright.panel.collapse",
+            Component.translatable("ghostwright.materials.title", rows.size()));
     }
 
     private static Component label(Row row) {

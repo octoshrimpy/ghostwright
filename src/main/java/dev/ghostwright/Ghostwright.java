@@ -7,8 +7,10 @@ import dev.ghostwright.axiom.AxiomBridge;
 import dev.ghostwright.axiom.AxiomOperations;
 import dev.ghostwright.config.Config;
 import dev.ghostwright.render.DeletionRenderer;
+import dev.ghostwright.render.TreePreview;
 import dev.ghostwright.ui.GhostOperationsScreen;
 import dev.ghostwright.ui.QuickSettingsBar;
+import dev.ghostwright.ui.TreePanel;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
@@ -63,6 +65,8 @@ public final class Ghostwright implements ClientModInitializer {
         AxiomBridge.init();
         registerKeys();
         QuickSettingsBar.init();
+        TreePanel.init();
+        TreePreview.init();
         Materials.init(materialsKey);
         registerTickHandlers();
         ScreenEvents.AFTER_INIT.register((minecraft, screen, width, height) -> GhostBook.offerImport(minecraft, screen, width, height));
@@ -99,7 +103,9 @@ public final class Ghostwright implements ClientModInitializer {
             while (showBlocksKey.consumeClick()) toggleShowGhostBlocks(minecraft);
             while (operations.consumeClick()) openOperationsScreen();
             QuickSettingsBar.tick(minecraft);
+            TreePanel.tick(minecraft);
             GhostMode.tick(minecraft);
+            TreePlacer.tick(minecraft);
             GhostLayer.tick(minecraft);
             Materials.tick(minecraft);
             EasyPlace.tick(minecraft);
