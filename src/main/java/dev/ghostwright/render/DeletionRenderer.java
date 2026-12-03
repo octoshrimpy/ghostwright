@@ -13,6 +13,7 @@ import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -30,6 +31,7 @@ import net.minecraft.client.renderer.block.ModelBlockRenderer;
 import net.minecraft.client.renderer.blockentity.ChestRenderer;
 import net.minecraft.client.renderer.blockentity.state.ChestRenderState.ChestMaterialType;
 import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.client.renderer.fog.FogRenderer;
 import net.minecraft.client.renderer.rendertype.PreparedRenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
@@ -133,6 +135,8 @@ public final class DeletionRenderer {
     private static final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
     private static final ByteBufferBuilder[] layerBytes = new ByteBufferBuilder[LAYER_COUNT];
     private static ModelBlockRenderer blockRenderer;
+    /** Only supplies the no-fog buffer; the game keeps its own instance private. */
+    private static FogRenderer fogRenderer;
     private static final ChestModel[] chestModels = new ChestModel[3];
     private static final PoseStack pose = new PoseStack();
     private static BufferBuilder blockBuilder;
@@ -282,8 +286,12 @@ public final class DeletionRenderer {
 
         float translateX = (float) (anchorX - camera.pos.x), translateY = (float) (anchorY - camera.pos.y), translateZ = (float) (anchorZ - camera.pos.z);
         Matrix4fStack stack = RenderSystem.getModelViewStack();
+        GpuBufferSlice worldFog = RenderSystem.getShaderFog();
+        if (fogRenderer == null) fogRenderer = new FogRenderer();
         stack.pushMatrix();
         try {
+            // Shaders measure fog from the vertex origin, which here is the anchor and not the camera.
+            RenderSystem.setShaderFog(fogRenderer.getBuffer(FogRenderer.FogMode.NONE));
             stack.set(view(modelView, camera.viewRotationMatrix, translateX, translateY, translateZ, true));
             PreparedRenderType boxes = RenderTypes.debugFilledBox().prepare();
             stack.set(view(modelView, camera.viewRotationMatrix, translateX, translateY, translateZ, false));
@@ -304,6 +312,7 @@ public final class DeletionRenderer {
             }
         } finally {
             stack.popMatrix();
+            RenderSystem.setShaderFog(worldFog);
         }
     }
 
