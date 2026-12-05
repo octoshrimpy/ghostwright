@@ -561,6 +561,24 @@ public final class GhostLayer {
         return cells;
     }
 
+    public static boolean buildprintAvailable() { return !buildprintBroken; }
+
+    /** Writes every cell of a slot to the Buildprint blueprint, e.g. after the blueprint was removed there. Returns the count, or -1 if the slot could not be read. */
+    public static int sendSlotToBlueprint(Minecraft mc, int slotNumber) {
+        SectionedCells cells;
+        try {
+            cells = slotCells(mc, slotNumber);
+        } catch (IOException exception) {
+            Ghostwright.LOG.warn("Could not read slot {}", slotNumber, exception);
+            return -1;
+        }
+        BlueprintBatch batch = new BlueprintBatch();
+        int[] count = {0};
+        cells.forEachCell((packed, state) -> { batch.add(packed, serialize(state)); count[0]++; });
+        batch.send(mc);
+        return count[0];
+    }
+
     /** Merge book cells into slot {@code slotNumber}; the active slot is edited live (outside ghost mode nothing is applied until it is entered). */
     static boolean importCells(Minecraft mc, int slotNumber, SectionedCells incoming) {
         try {

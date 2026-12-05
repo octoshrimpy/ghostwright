@@ -273,8 +273,14 @@ public final class GhostOperationsScreen extends Screen {
     }
 
     private void addFooter(int footerY) {
-        button(tr("coop"), left, footerY, halfWidth, () -> minecraft.setScreenAndShow(new CoopScreen(this)));
-        button(Component.translatable("gui.done"), left + halfWidth + GAP, footerY, halfWidth, this::onClose);
+        button(tr("coop"), left, footerY, thirdWidth, () -> minecraft.setScreenAndShow(new CoopScreen(this)));
+        Button buildprint = button(tr("buildprint"), left + thirdWidth + GAP, footerY, thirdWidth, () -> chooseSlot(tr("buildprint.pick"), true, from -> {
+            int sent = GhostLayer.sendSlotToBlueprint(minecraft, from);
+            minecraft.player.sendOverlayMessage(sent < 0 ? tr("buildprint.failed", from) : tr("buildprint.done", sent, from));
+        }));
+        buildprint.active = GhostLayer.buildprintAvailable();
+        buildprint.setTooltip(Tooltip.create(tr(buildprint.active ? "buildprint.desc" : "buildprint.missing")));
+        button(Component.translatable("gui.done"), left + 2 * (thirdWidth + GAP), footerY, panelWidth - 2 * (thirdWidth + GAP), this::onClose);
     }
 
     private void done(Component message) {
@@ -291,10 +297,14 @@ public final class GhostOperationsScreen extends Screen {
         return screenHeight / 2 + PICKER_TOP_OFFSET + (slotNumber - 1) / PICKER_COLUMNS * ROW_PITCH;
     }
 
-    /** Slot picker; the current slot is disabled. Returns to this screen, then runs the action. */
+    /** Slot picker to move into; the current slot is disabled. Returns to this screen, then runs the action. */
     private void chooseSlot(IntConsumer action) {
+        chooseSlot(tr("move.pick"), false, action);
+    }
+
+    private void chooseSlot(Component title, boolean allowCurrent, IntConsumer action) {
         Screen back = this;
-        minecraft.setScreenAndShow(new Screen(tr("move.pick")) {
+        minecraft.setScreenAndShow(new Screen(title) {
             @Override protected void init() {
                 for (int slotNumber = 1; slotNumber <= GhostLayer.MAX_SLOT; slotNumber++) {
                     int target = slotNumber;
@@ -303,7 +313,7 @@ public final class GhostOperationsScreen extends Screen {
                         if (valid()) action.accept(target);
                         ((GhostOperationsScreen) back).rebuildWidgets();
                     }).bounds(pickerButtonX(width, slotNumber), pickerButtonY(height, slotNumber), PICKER_BUTTON_WIDTH, WIDGET_HEIGHT).build())
-                        .active = slotNumber != GhostLayer.slot();
+                        .active = allowCurrent || slotNumber != GhostLayer.slot();
                 }
                 addRenderableWidget(Button.builder(Component.translatable("gui.cancel"),
                     button -> minecraft.setScreenAndShow(back))
