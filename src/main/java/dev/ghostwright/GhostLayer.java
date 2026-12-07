@@ -453,7 +453,12 @@ public final class GhostLayer {
             }
             GhostEntities.load(LayerStorage.entityFile(key, slot));
         } catch (IOException exception) {
-            Ghostwright.LOG.warn("Could not read {}", file, exception);
+            Ghostwright.LOG.warn("Could not read {}; keeping a copy as .unreadable", file, exception);
+            try {
+                if (Files.exists(file)) Files.copy(file, file.resolveSibling(file.getFileName() + ".unreadable"), StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException copyFailure) {
+                Ghostwright.LOG.warn("Could not back up {}", file, copyFailure);
+            }
         }
         for (long section : bySection.keySet()) DeletionRenderer.markDirty(section);
         refreshInactiveSlotCells();
@@ -486,18 +491,21 @@ public final class GhostLayer {
         if (unsaved && ++saveTimer >= SAVE_INTERVAL_TICKS) save();
     }
 
-    private static void save() {
+    /** Returns false when the layer could not be written; it stays unsaved so autosave retries. */
+    private static boolean save() {
         saveTimer = 0;
-        if (!unsaved || loadedKey == null) return;
-        unsaved = false;
+        if (!unsaved || loadedKey == null) return true;
         Path file = LayerStorage.slotFile(loadedKey, slot);
         try {
             Files.createDirectories(DIR);
             LayerStorage.write(file, bySection);
             GhostEntities.save(LayerStorage.entityFile(loadedKey, slot));
             if (slot == 1) Files.deleteIfExists(LayerStorage.legacyFile(loadedKey));
+            unsaved = false;
+            return true;
         } catch (IOException exception) {
             Ghostwright.LOG.warn("Could not write {}", file, exception);
+            return false;
         }
     }
 
@@ -509,7 +517,10 @@ public final class GhostLayer {
         if (mc.level == null) return;
         ensureLoaded(mc);
         if (bySection.isEmpty() && GhostEntities.isEmpty()) return;
-        save();
+        if (!save()) {
+            Link.say(Component.literal("Could not save your ghost blocks; keeping them and merging instead"));
+            return;
+        }
         Path file = LayerStorage.slotFile(loadedKey, slot);
         Path entityFile = LayerStorage.entityFile(loadedKey, slot);
         try {
@@ -639,6 +650,7 @@ public final class GhostLayer {
     public static boolean switchSlot(Minecraft mc, int target) {
         ensureLoaded(mc);
         if (target == slot || !isValidSlot(target) || mc.level == null || loadedKey == null || !Session.ALL.isEmpty()) return false;
+        if (!save()) return false; // unload() below would drop the unsaved slot
         GhostSelection.clear();
         try {
             LayerStorage.writeActiveSlot(loadedKey, target);

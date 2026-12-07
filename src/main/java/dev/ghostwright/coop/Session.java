@@ -193,13 +193,13 @@ public final class Session {
             case TYPE_EDITS -> {
                 int sequence = buffer.getInt(), worldKey = buffer.getInt(), count = buffer.getShort();
                 if (sequence == expectedSequence && count >= 0 && count <= MAX_EDITS_PER_PACKET) {
-                    expectedSequence++;
                     long[] packedPositions = new long[count];
                     int[] blockStateIds = new int[count];
                     for (int index = 0; index < count; index++) {
                         packedPositions[index] = buffer.getLong();
                         blockStateIds[index] = buffer.getInt();
                     }
+                    expectedSequence++; // only once the whole packet decoded: a short one throws above and is re-sent
                     Minecraft.getInstance().execute(() -> apply(worldKey, packedPositions, blockStateIds));
                 }
                 ByteBuffer ack = header(TYPE_ACK, ACK_BODY_SIZE).putInt(expectedSequence);

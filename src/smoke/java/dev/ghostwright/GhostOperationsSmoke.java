@@ -96,6 +96,18 @@ public final class GhostOperationsSmoke {
             require(bigPages.stream().allMatch(page -> page.length() <= GhostBook.MAX_PAGE_LENGTH), "page too long");
             require(GhostBook.decode(bigPages).size() == big.size(), "big book round trip failed");
             System.out.println("book: 20000 dense cells -> " + bigPages.size() + " pages");
+            var huge = new SectionedCells();
+            for (int index = 0; index < 400_000; index++) put(huge, new BlockPos(index % 200, 64 + index / 40_000, index / 200 % 200), Blocks.STONE.defaultBlockState());
+            boolean refused = false;
+            try { GhostBook.encode(huge); } catch (java.io.IOException expected) { refused = true; }
+            require(refused, "book over the import limit was written anyway");
+            var layerBytes = new java.io.ByteArrayOutputStream();
+            LayerStorage.write(layerBytes, big);
+            byte[] cut = java.util.Arrays.copyOf(layerBytes.toByteArray(), layerBytes.size() / 2);
+            var partial = new SectionedCells();
+            try { LayerStorage.read(new java.io.ByteArrayInputStream(cut), partial, "cut"); } catch (java.io.IOException expected) {}
+            require(partial.isEmpty(), "truncated layer was partly loaded");
+            System.out.println("PASS: book size limit and all-or-nothing layer read");
             stamps.clear();
             System.out.println("PASS: recent-edit filter and slot merge");
             System.out.println("PASS: radius selects placed/deleted cells with spherical inclusive bounds");

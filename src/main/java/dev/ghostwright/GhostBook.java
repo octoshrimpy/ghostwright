@@ -51,9 +51,13 @@ public final class GhostBook {
     private GhostBook() {}
 
     static List<String> encode(SectionedCells cells) throws IOException {
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        LayerStorage.write(data, cells);
+        // Same limit decode() enforces, so a book that writes always reads back.
+        if (data.size() > MAX_DECOMPRESSED) throw new IOException("book data exceeds " + MAX_DECOMPRESSED / BYTES_PER_MIB + " MiB");
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (GZIPOutputStream gzip = new GZIPOutputStream(bytes)) {
-            LayerStorage.write(gzip, cells);
+            data.writeTo(gzip);
         }
         String payload = HEADER + Base64.getEncoder().encodeToString(bytes.toByteArray());
         List<String> pages = new ArrayList<>();

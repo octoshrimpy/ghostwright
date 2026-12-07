@@ -82,7 +82,9 @@ public final class LayerStorage {
         }
     }
 
+    /** All or nothing: {@code into} is untouched when the data is cut short or corrupt. */
     static void read(InputStream raw, SectionedCells into, Object source) throws IOException {
+        SectionedCells decoded = new SectionedCells();
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(raw))) {
             int size = in.readInt();
             if (size < 0 || size > MAX_PALETTE_SIZE) throw new IOException("bad palette size " + size);
@@ -100,9 +102,10 @@ public final class LayerStorage {
                 int paletteIndex = in.readInt();
                 if (paletteIndex < 0 || paletteIndex >= palette.length) throw new IOException("bad palette index " + paletteIndex + " in " + source);
                 BlockState state = palette[paletteIndex];
-                if (state != null) into.putCell(packed, state);
+                if (state != null) decoded.putCell(packed, state);
             }
         }
+        into.mergeAll(decoded);
     }
 
     /** An empty layer deletes the file. */
