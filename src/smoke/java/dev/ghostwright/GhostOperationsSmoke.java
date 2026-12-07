@@ -108,6 +108,33 @@ public final class GhostOperationsSmoke {
             try { LayerStorage.read(new java.io.ByteArrayInputStream(cut), partial, "cut"); } catch (java.io.IOException expected) {}
             require(partial.isEmpty(), "truncated layer was partly loaded");
             System.out.println("PASS: book size limit and all-or-nothing layer read");
+            // A save that fails while unloading is kept in memory and written on the next retry.
+            Field loadedKeyField = GhostLayer.class.getDeclaredField("loadedKey");
+            loadedKeyField.setAccessible(true);
+            Field unsavedField = GhostLayer.class.getDeclaredField("unsaved");
+            unsavedField.setAccessible(true);
+            Field pendingField = GhostLayer.class.getDeclaredField("pendingSaves");
+            pendingField.setAccessible(true);
+            var pendingSaves = (java.util.Map<?, ?>) pendingField.get(null);
+            Path layerDirectory = LayerStorage.DIR;
+            Files.createDirectories(layerDirectory.getParent());
+            Files.deleteIfExists(layerDirectory);
+            Files.writeString(layerDirectory, "blocks the save"); // a file where the folder should be
+            loadedKeyField.set(null, "smoke_pending");
+            unsavedField.set(null, true);
+            put(sections, placed, Blocks.STONE.defaultBlockState());
+            GhostLayer.unload();
+            require(pendingSaves.size() == 1 && !(boolean) unsavedField.get(null), "failed unload save was not kept pending");
+            Files.delete(layerDirectory);
+            var retry = GhostLayer.class.getDeclaredMethod("retryPendingSaves");
+            retry.setAccessible(true);
+            retry.invoke(null);
+            Path pendingFile = LayerStorage.slotFile("smoke_pending", 1);
+            require(pendingSaves.isEmpty() && Files.exists(pendingFile), "pending save was not retried");
+            var reread = new SectionedCells();
+            LayerStorage.read(pendingFile, reread);
+            require(reread.cellAt(placed.asLong()) == Blocks.STONE.defaultBlockState(), "pending save wrote the wrong cells");
+            System.out.println("PASS: failed unload save kept and retried");
             stamps.clear();
             System.out.println("PASS: recent-edit filter and slot merge");
             System.out.println("PASS: radius selects placed/deleted cells with spherical inclusive bounds");

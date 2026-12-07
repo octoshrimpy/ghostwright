@@ -184,14 +184,16 @@ public final class GhostEntities {
     // --- Files: <slot file>.entities ---
 
     static void load(Path file) throws IOException {
-        for (CompoundTag data : LayerStorage.readEntities(file)) {
-            Ghost ghost = new Ghost(data);
-            byCell.computeIfAbsent(ghost.cell, cell -> new ArrayList<>()).add(ghost);
-        }
+        load(LayerStorage.readEntities(file));
     }
 
-    static void save(Path file) throws IOException {
-        LayerStorage.writeEntities(file, all().stream().map(ghost -> ghost.data).toList());
+    static void load(List<CompoundTag> entities) {
+        for (CompoundTag data : entities) insert(new Ghost(data));
+    }
+
+    /** What save would write: the active layer's entity data. */
+    static List<CompoundTag> snapshot() {
+        return all().stream().map(ghost -> ghost.data).toList();
     }
 
     /** Reload the other slots' entities for the show-all-slots view; a null key just empties it. */

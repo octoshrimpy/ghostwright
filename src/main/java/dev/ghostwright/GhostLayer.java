@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
@@ -27,6 +28,7 @@ import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
@@ -60,6 +62,11 @@ public final class GhostLayer {
     private static final Long2LongOpenHashMap stamps = new Long2LongOpenHashMap();
     private static boolean unsaved;
     private static int saveTimer;
+
+    /** A layer that could not be written when its world unloaded; retried on autosave, and reloaded instead of its file. */
+    private record PendingSave(SectionedCells cells, Path entityFile, List<CompoundTag> entities) {}
+    // ponytail: memory only; pending layers are lost if the game quits before the disk recovers
+    private static final Map<Path, PendingSave> pendingSaves = new HashMap<>();
 
     /** Starts true when Buildprint isn't installed, which turns every call into it off. */
     private static boolean buildprintBroken = GhostLayer.class.getClassLoader()
@@ -445,24 +452,40 @@ public final class GhostLayer {
         slot = LayerStorage.readActiveSlot(key);
         Path file = LayerStorage.slotFile(key, slot);
         Path legacy = LayerStorage.legacyFile(key);
-        try {
-            if (Files.exists(file)) LayerStorage.read(file, bySection);
-            else if (slot == 1 && Files.exists(legacy)) {
-                LayerStorage.readLegacy(legacy, bySection);
-                unsaved = !bySection.isEmpty(); // rewritten as .ghost on the next save
-            }
-            GhostEntities.load(LayerStorage.entityFile(key, slot));
-        } catch (IOException exception) {
-            Ghostwright.LOG.warn("Could not read {}; keeping a copy as .unreadable", file, exception);
+        Path entityFile = LayerStorage.entityFile(key, slot);
+        PendingSave pending = pendingSaves.remove(file);
+        if (pending != null) { // newer than the file on disk
+            bySection.putAll(pending.cells());
+            GhostEntities.load(pending.entities());
+            unsaved = true;
+        } else {
+            Path reading = file;
             try {
-                if (Files.exists(file)) Files.copy(file, file.resolveSibling(file.getFileName() + ".unreadable"), StandardCopyOption.REPLACE_EXISTING);
-            } catch (IOException copyFailure) {
-                Ghostwright.LOG.warn("Could not back up {}", file, copyFailure);
+                if (Files.exists(file)) LayerStorage.read(file, bySection);
+                else if (slot == 1 && Files.exists(legacy)) {
+                    reading = legacy;
+                    LayerStorage.readLegacy(legacy, bySection);
+                    unsaved = !bySection.isEmpty(); // rewritten as .ghost on the next save
+                }
+                reading = entityFile;
+                GhostEntities.load(entityFile);
+            } catch (IOException exception) {
+                keepUnreadable(reading, exception);
             }
         }
         for (long section : bySection.keySet()) DeletionRenderer.markDirty(section);
         refreshInactiveSlotCells();
         sync(mc.level, GhostMode.active());
+    }
+
+    /** Copies a file that failed to load aside, so the next save cannot overwrite the only copy. */
+    private static void keepUnreadable(Path file, IOException failure) {
+        Ghostwright.LOG.warn("Could not read {}; keeping a copy as .unreadable", file, failure);
+        try {
+            if (Files.exists(file)) Files.copy(file, file.resolveSibling(file.getFileName() + ".unreadable"), StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException copyFailure) {
+            Ghostwright.LOG.warn("Could not back up {}", file, copyFailure);
+        }
     }
 
     /** Loads the world if needed. Returns false when that replaced a different world's layer, so the caller's edit no longer belongs. */
@@ -475,7 +498,15 @@ public final class GhostLayer {
     static void unload() {
         LayerView.reset();
         dropStash();
-        save();
+        if (!save()) {
+            // bySection.clear() below only drops the outer map, so the snapshot keeps the section maps it shares.
+            SectionedCells cells = new SectionedCells();
+            cells.putAll(bySection);
+            pendingSaves.put(LayerStorage.slotFile(loadedKey, slot),
+                new PendingSave(cells, LayerStorage.entityFile(loadedKey, slot), GhostEntities.snapshot()));
+            Ghostwright.LOG.error("Keeping unsaved ghost layer {} slot {} in memory; will retry", loadedKey, slot);
+        }
+        unsaved = false; // the next world starts clean; this one's edits are saved or pending
         bySection.clear();
         GhostEntities.clear();
         inactiveSlotCells.clear();
@@ -488,7 +519,24 @@ public final class GhostLayer {
     static void tick(Minecraft mc) {
         if (mc.level == null) return;
         ensureLoaded(mc); // follows dimension changes
-        if (unsaved && ++saveTimer >= SAVE_INTERVAL_TICKS) save();
+        if ((unsaved || !pendingSaves.isEmpty()) && ++saveTimer >= SAVE_INTERVAL_TICKS) {
+            save();
+            retryPendingSaves();
+        }
+    }
+
+    private static void retryPendingSaves() {
+        for (var iterator = pendingSaves.entrySet().iterator(); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            try {
+                Files.createDirectories(DIR);
+                LayerStorage.write(entry.getKey(), entry.getValue().cells());
+                LayerStorage.writeEntities(entry.getValue().entityFile(), entry.getValue().entities());
+                iterator.remove();
+            } catch (IOException exception) {
+                Ghostwright.LOG.warn("Still could not write {}", entry.getKey(), exception);
+            }
+        }
     }
 
     /** Returns false when the layer could not be written; it stays unsaved so autosave retries. */
@@ -499,7 +547,7 @@ public final class GhostLayer {
         try {
             Files.createDirectories(DIR);
             LayerStorage.write(file, bySection);
-            GhostEntities.save(LayerStorage.entityFile(loadedKey, slot));
+            LayerStorage.writeEntities(LayerStorage.entityFile(loadedKey, slot), GhostEntities.snapshot());
             if (slot == 1) Files.deleteIfExists(LayerStorage.legacyFile(loadedKey));
             unsaved = false;
             return true;
@@ -656,6 +704,7 @@ public final class GhostLayer {
             LayerStorage.writeActiveSlot(loadedKey, target);
         } catch (IOException exception) {
             Ghostwright.LOG.warn("Could not remember the active slot", exception);
+            return false; // ensureLoaded would read the old slot back
         }
         LocalOverlay.restoreAll(mc.level);
         unload(); // saves the old slot
