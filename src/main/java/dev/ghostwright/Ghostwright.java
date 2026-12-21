@@ -8,6 +8,7 @@ import dev.ghostwright.axiom.AxiomOperations;
 import dev.ghostwright.config.Config;
 import dev.ghostwright.render.DeletionRenderer;
 import dev.ghostwright.render.TreePreview;
+import dev.ghostwright.ui.GhostIndicator;
 import dev.ghostwright.ui.GhostOperationsScreen;
 import dev.ghostwright.ui.QuickSettingsBar;
 import dev.ghostwright.ui.TreePanel;
@@ -65,6 +66,7 @@ public final class Ghostwright implements ClientModInitializer {
         AxiomBridge.init();
         registerKeys();
         QuickSettingsBar.init();
+        GhostIndicator.init();
         TreePanel.init();
         TreePreview.init();
         Materials.init(materialsKey);
