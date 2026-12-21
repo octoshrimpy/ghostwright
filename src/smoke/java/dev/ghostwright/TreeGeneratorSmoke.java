@@ -29,6 +29,11 @@ public final class TreeGeneratorSmoke {
         SmokeSupport.bootstrap(Files.createTempDirectory("ghostwright-smoke"));
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
 
+        TreePlacer.Param holeChance = new TreePlacer.Param(List.of("foliage_placer", "corner_hole_chance"), new JsonPrimitive(0.16666667));
+        require(holeChance.label().equals("Foliage corner hole chance") && holeChance.displayValue().equals("0.17"), "param label " + holeChance.label() + ": " + holeChance.displayValue());
+        TreePlacer.Param branches = new TreePlacer.Param(List.of("branch_count", "distribution", "0", "data"), new JsonPrimitive(1));
+        require(branches.label().equals("Branch count") && branches.displayValue().equals("1"), "param label " + branches.label());
+
         JsonObject oak = TreeGenerator.loadFeature("oak");
         Map<BlockPos, BlockState> oakBlocks = generate(registries, oak);
         require(count(oakBlocks, Blocks.OAK_LOG) > 0, "oak places logs");
@@ -53,10 +58,17 @@ public final class TreeGeneratorSmoke {
         for (String id : TreePlacer.FEATURE_IDS) {
             require(TreeSapling.itemFor(id) != Items.AIR, id + " has a sapling");
             if (NEEDS_TAGS.contains(id)) continue;
+            if (LabTrees.isLab(id)) {
+                Map<BlockPos, BlockState> tree = LabTrees.blocks(id, SEED, ORIGIN);
+                require(tree.size() > 10 && tree.containsKey(ORIGIN), id + " grows from its origin");
+                require(tree.values().stream().noneMatch(BlockState::isAir), id + " has only known blocks");
+                continue;
+            }
             Map<BlockPos, BlockState> preview = TreeGenerator.generatePreview(registries, TreeGenerator.loadFeature(id), SEED);
             require(!preview.isEmpty(), id + " has a preview");
             require(preview.equals(TreeGenerator.generatePreview(registries, TreeGenerator.loadFeature(id), SEED)), id + " preview repeats for a seed");
         }
+        require(LabTrees.ids().size() >= 70 && LabTrees.ids().contains("lab/coast_live_oak"), "lab trees load: " + LabTrees.ids().size());
         System.out.println("PASS: tree generator");
     }
 

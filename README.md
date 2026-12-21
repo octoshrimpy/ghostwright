@@ -16,7 +16,7 @@ build it for real. It's a Fabric mod, and it's client-only, so the server doesn'
 - [Fabric Loader](https://fabricmc.net/use/installer/) 0.19.5 or newer
 - [Fabric API](https://modrinth.com/mod/fabric-api)
 - [YetAnotherConfigLib](https://modrinth.com/mod/yacl)
-- Optional: [Axiom](https://modrinth.com/mod/axiom), [Buildprint](https://modrinth.com/mod/buildprint),
+- Optional: [Axiom](https://modrinth.com/mod/axiom) 6.2.0 or newer, [Buildprint](https://modrinth.com/mod/buildprint),
   [Mod Menu](https://modrinth.com/mod/modmenu)
 
 ### Install
@@ -87,6 +87,9 @@ Press `N` in ghost mode to:
 Hold `Left Alt` in ghost mode and pick one. Scroll or use the arrows to see more. You'll get a spinning preview of the
 next tree, and it updates when you reroll, randomize or change settings. The real result can look a bit different if
 there are blocks in the way.
+
+After the vanilla trees come the procedural-trees lab species. They have no settings: reroll or randomize picks
+another of 16 shapes.
 
 Once you pick, you get a glowing sapling, mushroom or fungus. Right-click with it to grow your tree. You can switch to
 other items to keep building, then switch back when you want another tree. To stop, pick the same tree in the menu again.

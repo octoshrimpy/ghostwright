@@ -231,17 +231,26 @@ public final class TreePanel {
             if (index >= params.size()) break;
             TreePlacer.Param param = params.get(index);
             int y = rowY(top, row + 1);
-            String label = param.label() + ": " + param.value().getAsString();
             if (param.isBoolean()) {
-                cells.add(new Cell(label, left, y, width, Kind.CLICKABLE, () -> TreePlacer.step(param, 0)));
+                cells.add(new Cell(paramText(param, width), left, y, width, Kind.CLICKABLE, () -> TreePlacer.step(param, 0)));
                 continue;
             }
-            cells.add(new Cell(label, left, y, PARAM_LABEL_WIDTH, Kind.LABEL, () -> {}));
+            cells.add(new Cell(paramText(param, PARAM_LABEL_WIDTH), left, y, PARAM_LABEL_WIDTH, Kind.LABEL, () -> {}));
             cells.add(new Cell("<", left + PARAM_LABEL_WIDTH + ROW_GAP, y, STEP_WIDTH, enabledIf(TreePlacer.canStep(param, -1)), () -> TreePlacer.step(param, -1)));
             cells.add(new Cell(">", left + PARAM_LABEL_WIDTH + STEP_WIDTH + 2 * ROW_GAP, y, STEP_WIDTH, enabledIf(TreePlacer.canStep(param, 1)), () -> TreePlacer.step(param, 1)));
         }
         if (params.size() > PARAM_ROWS) addPager(cells, left, rowY(top, PARAM_ROWS + 1), width, paramScroll, lastScroll(params.size(), PARAM_ROWS),
             () -> paramScroll -= PARAM_ROWS, () -> paramScroll += PARAM_ROWS);
+    }
+
+    /** Shortens the name, never the value, when the row is too narrow. */
+    private static String paramText(TreePlacer.Param param, int cellWidth) {
+        Font font = Minecraft.getInstance().font;
+        String value = ": " + param.displayValue();
+        String name = param.label();
+        int room = cellWidth - 2 * TEXT_PADDING - font.width(value);
+        if (font.width(name) > room) name = font.plainSubstrByWidth(name, room - font.width("…")) + "…";
+        return name + value;
     }
 
     private static void addPager(List<Cell> cells, int left, int y, int width, int scroll, int lastScroll, Runnable previous, Runnable next) {

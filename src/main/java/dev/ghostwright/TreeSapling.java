@@ -53,6 +53,7 @@ public final class TreeSapling {
     }
 
     static Item itemFor(String featureId) {
+        if (LabTrees.isLab(featureId)) return LabTrees.sapling(featureId);
         return switch (featureId) {
             case "oak", "fancy_oak", "swamp_oak" -> Items.OAK_SAPLING;
             case "birch", "super_birch_bees" -> Items.BIRCH_SAPLING;

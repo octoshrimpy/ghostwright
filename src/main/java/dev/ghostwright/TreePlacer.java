@@ -4,12 +4,16 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -28,11 +32,12 @@ import net.minecraft.world.phys.BlockHitResult;
 public final class TreePlacer {
     private TreePlacer() {}
 
-    public static final List<String> FEATURE_IDS = List.of(
+    /** Vanilla features, then the procedural-trees lab species ({@link LabTrees}). */
+    public static final List<String> FEATURE_IDS = Stream.concat(Stream.of(
         "oak", "fancy_oak", "birch", "super_birch_bees", "spruce", "pine", "mega_spruce", "mega_pine", "jungle_tree",
         "mega_jungle_tree", "acacia", "dark_oak", "cherry", "mangrove", "tall_mangrove", "pale_oak", "azalea_tree",
         "swamp_oak", "red_poplar", "orange_poplar", "yellow_poplar", "huge_red_mushroom", "huge_brown_mushroom",
-        "crimson_fungus_planted", "warped_fungus_planted");
+        "crimson_fungus_planted", "warped_fungus_planted"), LabTrees.ids().stream()).toList();
 
     private static final int FLOAT_STEPS_PER_UNIT = 10;
     private static final int RANDOM_FLOAT_STEPS_PER_UNIT = 100;
@@ -42,9 +47,25 @@ public final class TreePlacer {
     private static final int MAX_SEED_ATTEMPTS = 16;
 
     /** One editable number or boolean in the feature JSON; {@code path} walks object keys and array indices from the root. */
+    private static final Set<String> UNLABELED_SEGMENTS = Set.of("data", "value", "distribution");
+
     public record Param(List<String> path, JsonPrimitive value) {
+        /** "foliage_placer.corner_hole_chance" becomes "Foliage corner hole chance"; array indices and "data"/"value" wrappers are dropped. */
         public String label() {
-            return String.join(".", path);
+            List<String> words = new ArrayList<>();
+            for (String segment : path) {
+                if (segment.chars().allMatch(Character::isDigit) || UNLABELED_SEGMENTS.contains(segment)) continue;
+                for (String word : segment.replace("_placer", "").split("_"))
+                    if (words.isEmpty() || !words.getLast().equals(word)) words.add(word);
+            }
+            String label = String.join(" ", words);
+            return label.isEmpty() ? String.join(".", path) : label.substring(0, 1).toUpperCase(Locale.ROOT) + label.substring(1);
+        }
+
+        /** Floats at two decimals at most, so 0.16666667 reads 0.17. */
+        public String displayValue() {
+            if (!isFloat()) return value.getAsString();
+            return new BigDecimal(value.getAsString()).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
         }
 
         public boolean isBoolean() {
@@ -94,8 +115,8 @@ public final class TreePlacer {
     /** Starts a feature with its default parameters. */
     private static void arm(String id) {
         armedId = id;
-        defaultJson = TreeGenerator.loadFeature(id);
-        workingJson = defaultJson.deepCopy();
+        defaultJson = LabTrees.isLab(id) ? null : TreeGenerator.loadFeature(id); // lab trees are baked: no parameters
+        workingJson = defaultJson == null ? null : defaultJson.deepCopy();
         stepAllowed.clear();
         rollPreview();
     }
@@ -118,7 +139,7 @@ public final class TreePlacer {
     /** "huge_red_mushroom" becomes "Huge Red Mushroom". */
     public static String displayName(String id) {
         StringBuilder name = new StringBuilder();
-        for (String word : id.replace("_planted", "").split("_"))
+        for (String word : id.replace(LabTrees.PREFIX, "").replace("_planted", "").split("_"))
             name.append(name.isEmpty() ? "" : " ").append(word.substring(0, 1).toUpperCase(Locale.ROOT)).append(word.substring(1));
         return name.toString();
     }
@@ -144,7 +165,8 @@ public final class TreePlacer {
     }
 
     private static void updatePreview() {
-        preview = TreeGenerator.generatePreview(Minecraft.getInstance().level.registryAccess(), workingJson, nextSeed);
+        if (LabTrees.isLab(armedId)) preview = LabTrees.blocks(armedId, nextSeed, BlockPos.ZERO);
+        else preview = TreeGenerator.generatePreview(Minecraft.getInstance().level.registryAccess(), workingJson, nextSeed);
     }
 
     // --- Placing ---
@@ -191,6 +213,7 @@ public final class TreePlacer {
     }
 
     public static void reset() {
+        if (defaultJson == null) return; // lab tree: nothing to reset
         workingJson = defaultJson.deepCopy();
         stepAllowed.clear();
         updatePreview();
@@ -207,8 +230,9 @@ public final class TreePlacer {
      * covered and this one does not are put back to their original state.
      */
     private static boolean commit(Placement placement, String historyKey) {
-        Map<BlockPos, BlockState> generated = TreeGenerator.generate(position -> readBase(placement, position), placement.level,
-            placement.level.registryAccess(), workingJson, placement.seed, placement.origin);
+        Map<BlockPos, BlockState> generated = LabTrees.isLab(placement.featureId) ? growLab(placement)
+            : TreeGenerator.generate(position -> readBase(placement, position), placement.level,
+                placement.level.registryAccess(), workingJson, placement.seed, placement.origin);
         if (generated.isEmpty()) return false;
         for (BlockPos position : generated.keySet()) placement.originals.computeIfAbsent(position, placement.level::getBlockState);
         Map<BlockPos, BlockState> changes = new LinkedHashMap<>();
@@ -217,6 +241,13 @@ public final class TreePlacer {
         String description = Component.translatable(historyKey, displayName(placement.featureId)).getString();
         lastPlacement = placement;
         return GhostLayer.placeFeature(placement.level, changes, description);
+    }
+
+    /** A baked lab tree, like a sapling growing: only air and replaceable blocks (grass, snow) give way. */
+    private static Map<BlockPos, BlockState> growLab(Placement placement) {
+        Map<BlockPos, BlockState> grown = LabTrees.blocks(placement.featureId, placement.seed, placement.origin);
+        grown.keySet().removeIf(position -> !readBase(placement, position).canBeReplaced());
+        return grown;
     }
 
     /** The level as it was before this placement: its own earlier blocks read as the originals they replaced. */
@@ -287,6 +318,10 @@ public final class TreePlacer {
      * rejects, or cannot grow with, is undone. The last placement follows as one edit.
      */
     public static void randomize() {
+        if (defaultJson == null) { // lab tree: no parameters, so a new variant is the closest thing
+            reroll();
+            return;
+        }
         List<Param> defaults = new ArrayList<>();
         collectParams(defaultJson, List.of(), defaults);
         RandomSource random = RandomSource.create();

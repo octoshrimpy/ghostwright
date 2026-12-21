@@ -62,10 +62,10 @@ public final class StunClient {
                 break;
             }
         } catch (IOException | RuntimeException exception) { // RuntimeException: garbled reply
-            Link.say(Component.literal("STUN failed: " + exception.getMessage()));
+            Link.say(Component.literal("Couldn't look up your public address: " + exception.getMessage()));
             return null;
         }
-        Link.say(Component.literal("STUN gave no IPv4 address."));
+        Link.say(Component.literal("Couldn't find your public IPv4 address."));
         return null;
     }
 
