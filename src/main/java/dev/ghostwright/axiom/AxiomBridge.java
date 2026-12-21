@@ -25,13 +25,15 @@ public final class AxiomBridge {
     private record SavedFlag(ClientFlag flag, boolean originalValue) {}
 
     /** The real history state parked while ghost mode runs on a fresh buffer. */
-    private record ParkedHistory(Object history, Object[] selectionEntries, int selectionPosition, int selectionStart, String historyIdentifier) {}
+    private record ParkedHistory(Object history, Object[] selectionEntries, int selectionPosition, int selectionStart, Object historyIdentifier,
+        Object historyPath, Object historyPathName) {}
 
     /** History isolation resolved; ghost mode refuses to start without it. */
     private static boolean historyIsolation;
     private static boolean serverConfigInjection, permissionOverride, clientFlagOverride, editorClose;
 
     private static Field historyField, selectionHistoryField, selectionHistoryStartField, historyIdentifierField, pendingHistoryIdentifierField;
+    private static Field historyPathField, historyPathNameField;
     private static Field serverConfigField, permissionsField, allPermissionsField;
     private static Constructor<?> newHistoryBuffer;
     private static Method historyBufferSize, historyBufferGetEntry, historyBufferPosition, historyBufferSetPosition, historyBufferClear, historyBufferPush;
@@ -68,8 +70,11 @@ public final class AxiomBridge {
         historyField = findField(dispatcher, "history", historyBuffer, true, missing);
         selectionHistoryField = findField(dispatcher, "activeSelectionHistory", historyBuffer, false, missing);
         selectionHistoryStartField = findField(dispatcher, "activeSelectionHistoryStart", int.class, true, missing);
-        historyIdentifierField = findField(dispatcher, "historyIdentifier", String.class, true, missing);
-        pendingHistoryIdentifierField = findField(dispatcher, "pendingHistoryIdentifier", String.class, true, missing);
+        Class<?> identifier = findClass("world_modification.HistoryIdentifier", missing);
+        historyIdentifierField = findField(dispatcher, "historyIdentifier", identifier, true, missing);
+        pendingHistoryIdentifierField = findField(dispatcher, "pendingHistoryIdentifier", identifier, true, missing);
+        historyPathField = findField(dispatcher, "activeHistoryPath", java.nio.file.Path.class, true, missing);
+        historyPathNameField = findField(dispatcher, "activeHistoryPathName", String.class, true, missing);
         newHistoryBuffer = findConstructor(historyBuffer, missing);
         historyBufferSize = findMethod(historyBuffer, "getSize", false, missing);
         historyBufferGetEntry = findMethod(historyBuffer, "getHistoryEntry", false, missing, int.class);
@@ -138,7 +143,7 @@ public final class AxiomBridge {
     // --- History isolation -------------------------------------------------------------------------
 
     private static ParkedHistory parkedHistory;
-    private static String pendingIdentifierToRestore;
+    private static Object pendingIdentifierToRestore;
 
     /**
      * Park Axiom's real undo history and null both identifiers. Every HistoryIO call in Dispatcher (push, undo,
@@ -157,8 +162,10 @@ public final class AxiomBridge {
             for (int index = 0; index < entryCount; index++) selectionEntries[index] = historyBufferGetEntry.invoke(selectionHistory, index);
             ParkedHistory parked = new ParkedHistory(historyField.get(null), selectionEntries,
                 (int) historyBufferPosition.invoke(selectionHistory), selectionHistoryStartField.getInt(null),
-                (String) historyIdentifierField.get(null));
-            pendingIdentifierToRestore = (String) pendingHistoryIdentifierField.get(null);
+                historyIdentifierField.get(null),
+                historyPathField.get(null),
+                historyPathNameField.get(null));
+            pendingIdentifierToRestore = pendingHistoryIdentifierField.get(null);
             Object freshHistory = newHistoryBuffer.newInstance();
             parkedHistory = parked;
             // Identifier first: from here on no disk path in Dispatcher is live.
@@ -187,6 +194,9 @@ public final class AxiomBridge {
             for (Object entry : parked.selectionEntries) historyBufferPush.invoke(selectionHistory, entry);
             historyBufferSetPosition.invoke(selectionHistory, Math.min(parked.selectionPosition, (int) historyBufferSize.invoke(selectionHistory)));
             selectionHistoryStartField.setInt(null, parked.selectionStart);
+            // A disconnect during ghost mode resets the cached path; push/undo need the parked one back.
+            historyPathField.set(null, parked.historyPath);
+            historyPathNameField.set(null, parked.historyPathName);
             pendingHistoryIdentifierField.set(null, pendingIdentifierToRestore);
             historyIdentifierField.set(null, parked.historyIdentifier);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
@@ -195,7 +205,7 @@ public final class AxiomBridge {
     }
 
     /** A history switch requested while active is parked and applied when the real history is restored. */
-    public static void deferHistoryLoad(String identifier) {
+    public static void deferHistoryLoad(Object identifier) {
         if (parkedHistory != null) pendingIdentifierToRestore = identifier;
     }
 

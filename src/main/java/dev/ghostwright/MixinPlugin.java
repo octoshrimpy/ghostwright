@@ -21,7 +21,7 @@ public final class MixinPlugin implements IMixinConfigPlugin {
         "apply(Lcom/moulberry/axiom/world_modification/BlockOrBiomeBuffer;Z)V",
         "applyBlockBuffer(Lcom/moulberry/axiom/world_modification/BlockBuffer;Z)V",
         "applyBiomeBuffer(Lcom/moulberry/axiom/world_modification/BiomeBuffer;)V",
-        "tryLoadHistory(Ljava/lang/String;)V",
+        "tryLoadHistory(Lcom/moulberry/axiom/world_modification/HistoryIdentifier;)V",
     };
 
     /** Every handler method in our mixins is named ghostwright$something. */

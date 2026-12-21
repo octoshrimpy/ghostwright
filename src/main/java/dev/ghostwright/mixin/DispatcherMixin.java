@@ -4,8 +4,10 @@ import com.moulberry.axiom.world_modification.BiomeBuffer;
 import com.moulberry.axiom.world_modification.BlockBuffer;
 import com.moulberry.axiom.world_modification.BlockOrBiomeBuffer;
 import com.moulberry.axiom.world_modification.ChunkDataConsumer;
+import com.moulberry.axiom.world_modification.DataStatus;
 import com.moulberry.axiom.world_modification.Dispatcher;
 import com.moulberry.axiom.world_modification.EntityDataConsumer;
+import com.moulberry.axiom.world_modification.HistoryIdentifier;
 import dev.ghostwright.axiom.AxiomBridge;
 import dev.ghostwright.axiom.AxiomOperations;
 import dev.ghostwright.GhostLayer;
@@ -65,12 +67,12 @@ public abstract class DispatcherMixin {
     private static void ghostwright$entityData(List<UUID> entities, EntityDataConsumer consumer, CallbackInfo ci) {
         if (!GhostMode.active()) return;
         ci.cancel();
-        consumer.accept(Map.of());
+        consumer.accept(DataStatus.SUCCESS, Map.of());
     }
 
     /** A history switch requested while active is parked and applied when the real history is restored. */
-    @Inject(method = "tryLoadHistory(Ljava/lang/String;)V", at = @At("HEAD"), cancellable = true, require = 0)
-    private static void ghostwright$loadHistory(String identifier, CallbackInfo ci) {
+    @Inject(method = "tryLoadHistory(Lcom/moulberry/axiom/world_modification/HistoryIdentifier;)V", at = @At("HEAD"), cancellable = true, require = 0)
+    private static void ghostwright$loadHistory(HistoryIdentifier identifier, CallbackInfo ci) {
         if (GhostMode.active()) {
             AxiomBridge.deferHistoryLoad(identifier);
             ci.cancel();

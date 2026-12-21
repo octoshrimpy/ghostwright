@@ -1,6 +1,7 @@
 package dev.ghostwright;
 
 import com.moulberry.axiom.world_modification.ChunkDataConsumer;
+import com.moulberry.axiom.world_modification.DataStatus;
 import com.moulberry.axiom.world_modification.CompressedBlockEntity;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -43,7 +44,7 @@ public final class LocalChunkData {
             blockEntityData.clear();
             states.clear();
         }
-        consumer.accept(blockEntityData, states);
+        consumer.accept(DataStatus.SUCCESS, blockEntityData, states);
     }
 
     private static void collect(ClientLevel level, LongSet blockEntities, LongSet sections, boolean entitiesInSections,
